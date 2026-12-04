@@ -119,7 +119,7 @@ static void render(Graphics& g,const Diagram& d){
         bool container=c.container;
         if(container){
             roundedRect(g,{r.x+1,r.y+1,r.w-2,r.h-2},8,Color(240,235,249),Color(240,235,249),0);
-            SolidBrush tint(Color(240,235,249));g.FillRectangle(&tint,r.x+1,r.y+r.h-9,r.w-2,8);
+            SolidBrush tint(Color(240,235,249));g.FillRectangle(&tint,r.x+1.f,r.y+r.h-9.f,r.w-2.f,8.f);
             Pen divider(frameBorder,1);g.DrawLine(&divider,r.x+1,r.y+r.h,r.x+r.w-1,r.y+r.h);
         }else{
             roundedRect(g,{r.x+1,r.y+3,r.w,r.h},8,Color(18,40,32,70),Color(0,0,0,0),0);
