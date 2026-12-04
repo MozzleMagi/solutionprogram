@@ -36,22 +36,34 @@ static Diagram action(const string& name,const Json& j,const string& id,const st
     d.cards.push_back({{0,0,W,H},id,title(name),type,prettyJson(j),expandable,closed});
     if(!expandable||closed)return d;
     if(depth>=64){d.warnings.push_back("Maximum diagram nesting reached: "+id);return d;}
+    // The header, branches and their actions occupy ONE container. External
+    // runAfter edges attach to its outer top/bottom, not to the inner actions.
+    const bool single=branches.size()==1&&(type=="Scope"||type=="Foreach"||type=="Until"||branches.front().first=="Actions");
+    constexpr float header=H, branchHeader=32;
     std::vector<Diagram> children;float total=0,maxH=0;
     for(auto& [label,actions]:branches){
         auto c=group(*actions,id+"/"+label,collapsed,depth+1,{});
-        c.width=std::max(c.width,W);c.height=std::max(c.height,40.f);
-        total+=c.width+2*PAD+G;maxH=std::max(maxH,c.height);
+        c.width=std::max(c.width,W);c.height=std::max(c.height,32.f);
+        total+=c.width+(single?0:2*PAD)+G;maxH=std::max(maxH,c.height);
         children.push_back(std::move(c));
     }
-    total-=G;d.width=std::max(W,total);d.height=H+G+maxH+3*PAD+20;
-    d.cards.front().rect.x=(d.width-W)/2;
+    total-=G;
+    d.width=std::max(W,total+2*PAD);
+    d.height=header+PAD+maxH+(single?0:branchHeader+2*PAD)+PAD;
+    d.frames.push_back({{0,0,d.width,d.height},"",id});
+    d.cards.front().rect={0,0,d.width,header};
     float x=(d.width-total)/2;
     for(size_t i=0;i<children.size();i++){
-        auto& c=children[i];float bw=c.width+2*PAD;
-        float top=H+G;
-        d.frames.push_back({{x,top,bw,maxH+3*PAD+20},branches[i].first});
-        d.edges.push_back({d.width/2,H,x+bw/2,top,""});
-        d.append(std::move(c),x+PAD,top+PAD+20);x+=bw+G;
+        auto& c=children[i];float bw=c.width+(single?0:2*PAD);
+        float top=header+PAD;
+        if(single){
+            d.append(std::move(c),x,top);
+        }else{
+            d.frames.push_back({{x,top,bw,maxH+branchHeader+2*PAD},branches[i].first,id});
+            d.edges.push_back({d.width/2,header,x+bw/2,top,""});
+            d.append(std::move(c),x+PAD,top+branchHeader+PAD);
+        }
+        x+=bw+G;
     }
     return d;
 }
