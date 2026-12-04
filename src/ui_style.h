@@ -74,7 +74,9 @@ inline LRESULT CALLBACK staticProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR id,D
         return 0;
     }
     if(m==WM_NCDESTROY)RemoveWindowSubclass(h,staticProc,id);
-    return DefSubclassProc(h,m,w,l);
+    auto result=DefSubclassProc(h,m,w,l);
+    if(m==WM_SETTEXT||m==WM_SETFONT)InvalidateRect(h,nullptr,FALSE);
+    return result;
 }
 inline RECT inset(RECT r,int x,int y){InflateRect(&r,-x,-y);return r;}
 inline void rounded(HDC dc,RECT r,COLORREF background,COLORREF stroke,int radius){
