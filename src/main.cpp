@@ -19,7 +19,7 @@ using namespace Gdiplus;
 using std::string;
 using std::wstring;
 constexpr UINT Loaded=WM_APP+1;
-enum { Open=101,Back,ShowDiagram,Expand,Collapse,Export,Fit,Nav,Grid,FilterName,FilterLogical,FilterType,Canvas,Detail };
+enum { Open=101,Back,ShowDiagram,Expand,Collapse,Export,Fit,Nav,Grid,FilterName,FilterLogical,FilterType,Canvas,Detail,Subtabs,OpenComponent };
 const Color bg(247,248,251),ink(35,40,52),muted(100,109,125),accent(98,65,170),line(211,216,226);
 static wstring wide(const string& s){
     if(s.empty())return {};
@@ -93,7 +93,12 @@ struct LoadResult{std::unique_ptr<Solution> solution;string error;};
 struct App{
     HWND window=nullptr,nav=nullptr,grid=nullptr,detail=nullptr,canvas=nullptr,status=nullptr,heading=nullptr;
     HWND open=nullptr,back=nullptr,show=nullptr,expand=nullptr,collapse=nullptr,exportBtn=nullptr,fit=nullptr;
-    HWND filters[3]{};
+    HWND filters[3]{},tabs=nullptr,navLabel=nullptr,detailLabel=nullptr,openComponent=nullptr;
+    std::vector<string> subtabs;
+    string subcategory="Overview";
+    struct Location { int owner,selection; string tab; std::vector<wstring> filters; int sort; bool ascending; };
+    std::vector<Location> history;
+    bool changingFilters=false;
     HFONT font=nullptr,titleFont=nullptr,mono=nullptr;
     std::unique_ptr<Solution> solution;
     std::thread worker;
@@ -116,16 +121,20 @@ struct App{
         titleFont=CreateFontW(-scale(21),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
         mono=CreateFontW(-scale(13),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Consolas");
         open=control(L"BUTTON",L"Open solution",BS_PUSHBUTTON,Open);
-        back=control(L"BUTTON",L"Back",BS_PUSHBUTTON,Back);
+        back=control(L"BUTTON",L"Back",BS_PUSHBUTTON|WS_TABSTOP,Back);
+        openComponent=control(L"BUTTON",L"Open component",BS_PUSHBUTTON|WS_TABSTOP,OpenComponent);
         show=control(L"BUTTON",L"Open diagram",BS_PUSHBUTTON,ShowDiagram);
         expand=control(L"BUTTON",L"Expand all",BS_PUSHBUTTON,Expand);
         collapse=control(L"BUTTON",L"Collapse all",BS_PUSHBUTTON,Collapse);
         fit=control(L"BUTTON",L"Fit",BS_PUSHBUTTON,Fit);
         exportBtn=control(L"BUTTON",L"Export full diagram",BS_PUSHBUTTON,Export);
         heading=control(L"STATIC",L"Solution Program",SS_LEFT);SendMessageW(heading,WM_SETFONT,WPARAM(titleFont),TRUE);
-        nav=control(L"LISTBOX",L"",LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|WS_VSCROLL,Nav,WS_EX_CLIENTEDGE);
+        navLabel=control(L"STATIC",L"Solution components",SS_LEFT);
+        detailLabel=control(L"STATIC",L"Exported metadata",SS_LEFT);
+        tabs=control(WC_TABCONTROLW,L"",WS_TABSTOP|TCS_MULTILINE,Subtabs);
+        nav=control(L"LISTBOX",L"",LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|WS_VSCROLL|WS_TABSTOP,Nav);
         grid=control(WC_LISTVIEWW,L"",LVS_REPORT|LVS_OWNERDATA|LVS_SINGLESEL|LVS_SHOWSELALWAYS|WS_TABSTOP,Grid,WS_EX_CLIENTEDGE);
-        ListView_SetExtendedListViewStyle(grid,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_GRIDLINES);
+        ListView_SetExtendedListViewStyle(grid,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER);
         const wchar_t* columns[]={L"Display name",L"Logical name / path",L"Component type"};
         for(int i=0;i<3;i++){LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH|LVCF_SUBITEM;c.pszText=const_cast<wchar_t*>(columns[i]);c.cx=scale(160);c.iSubItem=i;ListView_InsertColumn(grid,i,&c);}
         const wchar_t* cues[]={L"Filter display name",L"Filter logical name",L"Filter type"};
@@ -134,52 +143,139 @@ struct App{
         canvas=control(L"SolutionCanvas",L"",WS_CLIPSIBLINGS|WS_TABSTOP,Canvas);
         status=control(L"STATIC",L"Open an exported solution ZIP. All processing stays on this PC.",SS_LEFTNOWORDWRAP);
         DragAcceptFiles(window,TRUE);
-        populateNav();layout();
+        populateNav();populateTabs();layout();
+    }
+    static bool nestedOnly(const string& c){
+        static const std::set<string> names={"Columns","Relationships","Views","Forms","Charts","Keys","Plug-in types","Steps","Images","Values","Request parameters","Response properties","Options","App components"};
+        return names.contains(c);
+    }
+    bool canOpen(int id)const{
+        if(!solution||id<0||id==parent)return false;
+        const auto& c=solution->items[size_t(id)].category;
+        return c=="Cloud flows"||c=="Tables"||c=="Plug-ins"||c=="Plug-in types"||c=="Steps"||c=="Environment variables"||c=="Custom APIs"||c=="Choices"||c=="Model-driven apps"||solution->hasChildren(id);
     }
     void layout(){
-        RECT r{};GetClientRect(window,&r);int w=r.right,h=r.bottom,m=scale(12),bar=scale(34),left=scale(220),right=std::clamp(w/3,scale(260),scale(480));
-        int top=scale(92),bottom=h-scale(29),mid=left+2*m,midW=std::max(scale(100),w-mid-right-2*m);
+        RECT r{};GetClientRect(window,&r);int w=r.right,h=r.bottom,m=scale(12),bar=scale(32),left=scale(195),right=std::clamp(w/3,scale(220),scale(450));
+        int top=scale(90),bottom=h-scale(30),mid=left+2*m,midW=std::max(scale(100),w-mid-right-2*m);
         auto move=[&](HWND hwnd,int x,int y,int a,int b){MoveWindow(hwnd,x,y,std::max(0,a),std::max(0,b),TRUE);};
         move(heading,m,m,w-2*m,scale(27));int x=m,y=scale(43);
-        for(auto [b,width]:std::vector<std::pair<HWND,int>>{{open,124},{back,70},{show,135},{expand,105},{collapse,105},{fit,60},{exportBtn,156}}){
-            bool visible=(b==open||b==back||b==show||graphMode);ShowWindow(b,visible?SW_SHOW:SW_HIDE);if(visible){move(b,x,y,scale(width),bar);x+=scale(width)+scale(6);}
+        for(auto [b,width]:std::vector<std::pair<HWND,int>>{{open,120},{back,64},{openComponent,128},{show,137},{expand,92},{collapse,100},{fit,54},{exportBtn,145}}){
+            bool visible=b==open||b==back||(graphMode?(b==fit||b==exportBtn||(!relationshipMode&&(b==expand||b==collapse))):(b==openComponent||b==show));
+            ShowWindow(b,visible?SW_SHOW:SW_HIDE);if(visible){move(b,x,y,scale(width),bar);x+=scale(width)+scale(6);}
         }
-        move(nav,m,top,left,bottom-top);move(detail,w-right-m,top,right,bottom-top);move(status,m,bottom+scale(5),w-2*m,scale(21));
+        move(navLabel,m,top,left,scale(23));move(nav,m,top+scale(25),left,bottom-top-scale(25));
+        bool scoped=parent>=0&&!graphMode;
+        ShowWindow(tabs,scoped?SW_SHOW:SW_HIDE);
+        if(scoped){
+            move(tabs,mid,top,w-mid-m,scale(55));
+            int tabHeight=std::max(scale(31),TabCtrl_GetRowCount(tabs)*scale(27)+scale(5));
+            move(tabs,mid,top,w-mid-m,tabHeight);top+=tabHeight+scale(8);
+        }
+        move(detailLabel,w-right-m,top,right,scale(23));
+        move(detail,w-right-m,top+scale(25),right,bottom-top-scale(25));
+        move(status,m,bottom+scale(5),w-2*m,scale(21));
         int colWidths[]={midW*38/100,midW*39/100,midW-midW*38/100-midW*39/100};
-        int fx=mid;for(int i=0;i<3;i++){ShowWindow(filters[i],graphMode?SW_HIDE:SW_SHOW);move(filters[i],fx,top,colWidths[i]-scale(3),scale(29));ListView_SetColumnWidth(grid,i,std::max(scale(50),colWidths[i]-scale(1)));fx+=colWidths[i];}
+        int fx=mid;for(int i=0;i<3;i++){ShowWindow(filters[i],graphMode?SW_HIDE:SW_SHOW);move(filters[i],fx,top,colWidths[i]-scale(3),scale(28));ListView_SetColumnWidth(grid,i,std::max(scale(30),colWidths[i]-scale(1)));fx+=colWidths[i];}
         ShowWindow(grid,graphMode?SW_HIDE:SW_SHOW);ShowWindow(canvas,graphMode?SW_SHOW:SW_HIDE);
-        move(grid,mid,top+scale(34),midW,bottom-top-scale(34));move(canvas,mid,top,midW,bottom-top);
-        EnableWindow(back,graphMode||parent>=0);EnableWindow(show,!graphMode&&solution&&((selected>=0&&(solution->items[size_t(selected)].category=="Tables"||solution->items[size_t(selected)].category=="Cloud flows"))||parent>=0));
+        move(grid,mid,top+scale(35),midW,bottom-top-scale(35));move(canvas,mid,top,midW,bottom-top);
+        EnableWindow(back,graphMode||!history.empty());
+        EnableWindow(openComponent,!graphMode&&canOpen(selected));
+        bool table=solution&&parent>=0&&solution->items[size_t(parent)].category=="Tables";
+        bool graph=solution&&selected>=0&&(solution->items[size_t(selected)].category=="Tables"||solution->items[size_t(selected)].category=="Cloud flows");
+        SetWindowTextW(show,table?L"Relationships diagram":L"Open diagram");
+        EnableWindow(show,!graphMode&&(table||graph));
     }
     void populateNav(){
         categories.clear();SendMessageW(nav,LB_RESETCONTENT,0,0);
-        const char* order[]={"Overview","All components","Tables","Cloud flows","Processes","Columns","Relationships","Views","Forms","Charts","Choices","Model-driven apps","Canvas apps","Dashboards","Site maps","Connection references","Environment variables","Security roles","Security profiles","Plug-ins","Custom APIs","Web resources","Controls","Reports","Other components","Root components","Missing dependencies","Files"};
+        const char* order[]={"Overview","All components","Tables","Cloud flows","Processes","Choices","Model-driven apps","Canvas apps","Dashboards","Site maps","Connection references","Environment variables","Security roles","Security profiles","Plug-ins","Custom APIs","Web resources","Controls","Reports","Other components","Root components","Missing dependencies","Unassigned components","Files"};
         std::unordered_map<string,int> counts;
-        if(solution)for(auto& i:solution->items)counts[i.category]++;
-        for(auto c:order){categories.emplace_back(c);string label=c;if(solution&&counts.contains(c))label+="  ("+std::to_string(counts[c])+")";auto s=wide(label);SendMessageW(nav,LB_ADDSTRING,0,LPARAM(s.c_str()));}
-        SendMessageW(nav,LB_SETCURSEL,0,0);
+        if(solution)for(size_t i=0;i<solution->items.size();i++)if(solution->inScope(int(i),-1)){
+            const auto& c=solution->items[i].category;
+            counts[nestedOnly(c)?"Unassigned components":c]++;
+            if(c!="Files"&&c!="Overview"&&!nestedOnly(c))counts["All components"]++;
+        }
+        for(auto c:order){
+            if(string(c)=="Unassigned components"&&!counts.contains(c))continue;
+            categories.emplace_back(c);string label=c;
+            if(solution&&string(c)!="Overview")label+="  ("+std::to_string(counts[c])+")";
+            auto w=wide(label);SendMessageW(nav,LB_ADDSTRING,0,LPARAM(w.c_str()));
+        }
+        auto it=std::find(categories.begin(),categories.end(),category);
+        SendMessageW(nav,LB_SETCURSEL,it==categories.end()?0:std::distance(categories.begin(),it),0);
     }
-    void clearFilters(){for(auto f:filters)SetWindowTextW(f,L"");}
+    void populateTabs(){
+        subtabs.clear();TabCtrl_DeleteAllItems(tabs);
+        if(!solution||parent<0)return;
+        subtabs.push_back("Overview");
+        const auto& c=solution->items[size_t(parent)].category;
+        if(c=="Tables")subtabs.insert(subtabs.end(),{"Columns","Relationships","Views","Forms","Charts","Keys"});
+        else if(c=="Plug-ins")subtabs.insert(subtabs.end(),{"Plug-in types","Steps"});
+        else if(c=="Plug-in types")subtabs.push_back("Steps");
+        else if(c=="Steps")subtabs.push_back("Images");
+        else if(c=="Environment variables")subtabs.push_back("Values");
+        else if(c=="Custom APIs")subtabs.insert(subtabs.end(),{"Request parameters","Response properties"});
+        else if(c=="Choices")subtabs.push_back("Options");
+        else if(c=="Model-driven apps")subtabs.push_back("App components");
+        for(auto& k:solution->childCategories(parent))if(std::find(subtabs.begin(),subtabs.end(),k)==subtabs.end())subtabs.push_back(k);
+        std::unordered_map<string,int> counts;
+        for(size_t i=0;i<solution->items.size();i++)if(solution->inScope(int(i),parent))counts[solution->items[i].category]++;
+        for(size_t i=0;i<subtabs.size();i++){
+            auto& k=subtabs[i];auto w=wide(k=="Overview"?k:k+" ("+std::to_string(counts[k])+")");
+            TCITEMW t{};t.mask=TCIF_TEXT;t.pszText=w.data();TabCtrl_InsertItem(tabs,int(i),&t);
+        }
+        auto it=std::find(subtabs.begin(),subtabs.end(),subcategory);
+        if(it==subtabs.end()){subcategory="Overview";it=subtabs.begin();}
+        TabCtrl_SetCurSel(tabs,int(std::distance(subtabs.begin(),it)));
+    }
+    void clearFilters(){changingFilters=true;for(auto f:filters)SetWindowTextW(f,L"");changingFilters=false;}
+    Location location()const{
+        Location l{parent,selected,subcategory,{},sortColumn,ascending};
+        for(auto f:filters)l.filters.push_back(windowText(f));return l;
+    }
+    void restore(Location l){
+        parent=l.owner;subcategory=l.tab;sortColumn=l.sort;ascending=l.ascending;populateTabs();
+        changingFilters=true;for(int i=0;i<3;i++)SetWindowTextW(filters[i],l.filters[size_t(i)].c_str());changingFilters=false;
+        fill();
+        auto it=std::find(rows.begin(),rows.end(),l.selection);
+        if(it!=rows.end()){int row=int(std::distance(rows.begin(),it));ListView_SetItemState(grid,row,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);ListView_EnsureVisible(grid,row,FALSE);selectRow(row);}
+    }
     void fill(){
         rows.clear();selected=-1;
         if(solution&&!graphMode){
             string f[3];for(int i=0;i<3;i++)f[i]=fold(narrow(windowText(filters[i])));
             for(size_t id=0;id<solution->items.size();id++){
-                auto& i=solution->items[id];bool match=parent>=0?i.parent==parent:category=="All components"?i.category!="Files"&&i.category!="Overview":i.category==category;
-                if(match&&fold(i.name).find(f[0])!=string::npos&&fold(i.logical).find(f[1])!=string::npos&&fold(i.category).find(f[2])!=string::npos)rows.push_back(int(id));
+                auto& i=solution->items[id];
+                bool match=false;
+                if(parent>=0)match=subcategory=="Overview"?int(id)==parent:solution->inScope(int(id),parent)&&i.category==subcategory;
+                else if(solution->inScope(int(id),-1)){
+                    if(category=="All components")match=i.category!="Files"&&i.category!="Overview"&&!nestedOnly(i.category);
+                    else if(category=="Unassigned components")match=nestedOnly(i.category);
+                    else match=i.category==category;
+                }
+                if(match&&(f[0].empty()||fold(i.name).find(f[0])!=string::npos)&&(f[1].empty()||fold(i.logical).find(f[1])!=string::npos)&&(f[2].empty()||fold(i.category).find(f[2])!=string::npos))rows.push_back(int(id));
             }
             auto key=[&](int id)->const string&{auto& i=solution->items[size_t(id)];return sortColumn==0?i.name:sortColumn==1?i.logical:i.category;};
             std::stable_sort(rows.begin(),rows.end(),[&](int a,int b){return ascending?key(a)<key(b):key(a)>key(b);});
         }
         ListView_SetItemCountEx(grid,int(rows.size()),LVSICF_NOSCROLL);ListView_SetItemState(grid,-1,0,LVIS_SELECTED|LVIS_FOCUSED);InvalidateRect(grid,nullptr,TRUE);
         if(solution){
-            string s=parent>=0?solution->items[size_t(parent)].name+" | Table components":category;
-            setText(heading,solution->name+"  /  "+s);setText(status,std::to_string(rows.size())+" items  |  "+solution->version+"  |  "+(solution->managed=="1"?"Managed":solution->managed=="0"?"Unmanaged":"Management status not exported"));
-            if(parent>=0)setText(detail,solution->details(parent));else if(category=="Overview"){
+            string title=solution->name+"  /  "+category;
+            for(auto& l:history)if(l.owner>=0)title+="  /  "+solution->items[size_t(l.owner)].name;
+            if(parent>=0)title+="  /  "+solution->items[size_t(parent)].name;
+            setText(heading,title);
+            string count=std::to_string(rows.size())+" items";
+            if(parent>=0&&rows.empty())count+="  |  No matching exported "+lower(subcategory);
+            setText(status,count+"  |  "+solution->version+"  |  "+(solution->managed=="1"?"Managed":solution->managed=="0"?"Unmanaged":"Management status not exported"));
+            if(parent>=0){
+                if(subcategory=="Overview")setText(detail,solution->details(parent));
+                else if(rows.empty())setText(detail,"No matching components in this view.\n\nClear the filters or choose another tab. Only metadata included in the solution is available.");
+                else setText(detail,"Select a "+lower(subcategory)+" item to inspect its exported metadata.");
+            }else if(category=="Overview"){
                 string d="Solution: "+solution->name+"\nVersion: "+solution->version+"\nArchive entries: "+std::to_string(solution->archive->entries.size())+"\n\n";
                 for(auto& x:solution->warnings)d+="Warning: "+x+"\n";
-                d+="\nExported metadata only. Select a component to inspect its original XML/JSON. Missing dependencies are not downloaded.";setText(detail,d);
-            }else setText(detail,"Select a component to inspect its exported metadata.");
+                d+="\nOpen a table or another container to browse its own components. Missing dependencies are not downloaded.";setText(detail,d);
+            }else if(category=="Unassigned components")setText(detail,"These components were exported, but their owner could not be resolved to an included component. Select one to inspect its metadata.");
+            else setText(detail,"Select a component to inspect its metadata. Double-click or press Open component to browse its children.");
         }
         layout();
     }
@@ -194,7 +290,7 @@ struct App{
     void loaded(LoadResult* raw){
         std::unique_ptr<LoadResult> r(raw);if(worker.joinable())worker.join();loading=false;EnableWindow(open,TRUE);EnableWindow(nav,TRUE);
         if(!r->solution){MessageBoxW(window,wide(r->error).c_str(),L"Cannot open solution",MB_OK|MB_ICONERROR);setText(status,r->error);return;}
-        graphMode=false;solution=std::move(r->solution);parent=-1;category="Overview";selected=-1;populateNav();clearFilters();fill();
+        graphMode=false;solution=std::move(r->solution);parent=-1;category="Overview";selected=-1;history.clear();subcategory="Overview";populateNav();populateTabs();clearFilters();fill();
     }
     void openDialog(){
         wchar_t path[32768]{};OPENFILENAMEW d{};d.lStructSize=sizeof(d);d.hwndOwner=window;d.lpstrFile=path;d.nMaxFile=DWORD(std::size(path));d.lpstrFilter=L"Power Platform solution (*.zip)\0*.zip\0All files\0*.*\0";d.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
@@ -207,11 +303,13 @@ struct App{
     }
     void openSelected(){
         if(selected<0||!solution)return;auto& item=solution->items[size_t(selected)];
-        if(item.category=="Tables"){parent=selected;clearFilters();fill();}
-        else if(item.category=="Cloud flows")openGraph();
+        if(item.category=="Cloud flows"){openGraph();return;}
+        if(!canOpen(selected))return;
+        history.push_back(location());parent=selected;subcategory=item.category=="Tables"?"Columns":"Overview";sortColumn=0;ascending=true;clearFilters();populateTabs();fill();
     }
     void openGraph(){
-        int id=parent>=0?parent:selected;if(id<0||!solution)return;auto& item=solution->items[size_t(id)];
+        if(!solution)return;
+        int id=parent>=0&&solution->items[size_t(parent)].category=="Tables"?parent:selected;if(id<0)return;auto& item=solution->items[size_t(id)];
         try{
             relationshipMode=item.category=="Tables";if(!relationshipMode)activeFlow=solution->flow(id);else activeFlow=Json();
             folded.clear();graphItem=id;graphMode=true;rebuild();setText(heading,solution->name+"  /  "+item.name);layout();fitGraph();
@@ -247,16 +345,18 @@ struct App{
     }
     void command(int id,int code){
         if(id==Open)openDialog();
-        else if(id==Back){if(graphMode){graphMode=false;fill();}else{parent=-1;clearFilters();fill();}}
+        else if(id==Back){if(graphMode){graphMode=false;auto l=location();restore(std::move(l));}else if(!history.empty()){auto l=std::move(history.back());history.pop_back();restore(std::move(l));}}
+        else if(id==OpenComponent)openSelected();
         else if(id==ShowDiagram)openGraph();
         else if(id==Expand&&graphMode){folded.clear();rebuild();}
         else if(id==Collapse&&graphMode&&!relationshipMode){auto all=renderFlow(activeFlow);for(auto& c:all.cards)if(c.expandable)folded.insert(c.id);rebuild();}
         else if(id==Fit&&graphMode)fitGraph();
         else if(id==Export)exportGraph();
-        else if(id==Nav&&code==LBN_SELCHANGE){int i=int(SendMessageW(nav,LB_GETCURSEL,0,0));if(i>=0&&size_t(i)<categories.size()){graphMode=false;parent=-1;category=categories[size_t(i)];clearFilters();fill();}}
-        else if(id>=FilterName&&id<=FilterType&&code==EN_CHANGE&&!graphMode)fill();
+        else if(id==Nav&&code==LBN_SELCHANGE){int i=int(SendMessageW(nav,LB_GETCURSEL,0,0));if(i>=0&&size_t(i)<categories.size()){graphMode=false;parent=-1;history.clear();subcategory="Overview";category=categories[size_t(i)];populateTabs();clearFilters();fill();}}
+        else if(id>=FilterName&&id<=FilterType&&code==EN_CHANGE&&!graphMode&&!changingFilters)fill();
     }
     void notify(NMHDR* n){
+        if(n->idFrom==Subtabs&&n->code==TCN_SELCHANGE){int i=TabCtrl_GetCurSel(tabs);if(i>=0&&size_t(i)<subtabs.size()){subcategory=subtabs[size_t(i)];clearFilters();fill();}return;}
         if(n->idFrom!=Grid)return;
         if(n->code==LVN_GETDISPINFOW){
             auto* info=reinterpret_cast<NMLVDISPINFOW*>(n);auto& a=info->item;
@@ -314,7 +414,7 @@ static LRESULT CALLBACK mainProc(HWND h,UINT m,WPARAM w,LPARAM l){
     return DefWindowProcW(h,m,w,l);
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
-    INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_LISTVIEW_CLASSES|ICC_STANDARD_CLASSES};InitCommonControlsEx(&cc);
+    INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_LISTVIEW_CLASSES|ICC_STANDARD_CLASSES|ICC_TAB_CLASSES};InitCommonControlsEx(&cc);
     GdiplusStartupInput input;ULONG_PTR token=0;if(GdiplusStartup(&token,&input,nullptr)!=Ok)return 1;
     int exitCode=0;
     {
