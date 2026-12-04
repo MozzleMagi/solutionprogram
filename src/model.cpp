@@ -108,15 +108,51 @@ static string componentCategory(const string& t){
     static const std::unordered_map<string,string> cats={
         {"workflow","Processes"},{"entityrelationship","Relationships"},{"relationship","Relationships"},
         {"optionset","Choices"},{"role","Security roles"},{"webresource","Web resources"},
-        {"pluginassembly","Plug-ins"},{"sdkmessageprocessingstep","Plug-ins"},
+        {"pluginassembly","Plug-ins"},{"plugintype","Plug-in types"},{"sdkmessageprocessingstep","Steps"},{"sdkmessageprocessingstepimage","Images"},
         {"appmodule","Model-driven apps"},{"canvasapp","Canvas apps"},{"sitemap","Site maps"},
         {"connectionreference","Connection references"},{"environmentvariabledefinition","Environment variables"},
-        {"environmentvariablevalue","Environment variables"},{"customcontrol","Controls"},
+        {"environmentvariablevalue","Values"},{"customcontrol","Controls"},
         {"dashboard","Dashboards"},{"systemform","Forms"},{"savedquery","Views"},
         {"report","Reports"},{"fieldsecurityprofile","Security profiles"},{"customapi","Custom APIs"},
-        {"customapirequestparameter","Custom APIs"},{"customapiresponseproperty","Custom APIs"}};
+        {"customapirequestparameter","Request parameters"},{"customapiresponseproperty","Response properties"},{"option","Options"},{"attribute","Columns"},{"savedqueryvisualization","Charts"},{"visualization","Charts"},{"appmodulecomponent","App components"}};
     auto i=cats.find(t);return i==cats.end()?"Other components":i->second;
 }
+
+static string componentLogical(xml_node n){
+    return first(n,{"logicalname","uniquename","schemaname","name","physicalname","id","workflowid","pluginassemblyid","plugintypeid","sdkmessageprocessingstepid","sdkmessageprocessingstepimageid","environmentvariabledefinitionid","environmentvariablevalueid","customapiid","customapirequestparameterid","customapiresponsepropertyid","savedqueryid","formid","entityrelationshipid","value"});
+}
+// Recognise exported child elements only under their corresponding component.
+static string nestedCategory(const string& owner,const string& t,const string& container){
+    if(owner=="Tables"){
+        if(t=="attribute"&&container=="attributes")return "Columns";
+        if(t=="savedquery")return "Views";
+        if(t=="systemform")return "Forms";
+        if(t=="entityrelationship")return "Relationships";
+        if(t=="visualization"||t=="savedqueryvisualization")return "Charts";
+        if(t=="entitykey")return "Keys";
+    }
+    if(owner=="Plug-ins"&&t=="plugintype")return "Plug-in types";
+    if((owner=="Plug-ins"||owner=="Plug-in types")&&t=="sdkmessageprocessingstep")return "Steps";
+    if(owner=="Steps"&&t=="sdkmessageprocessingstepimage")return "Images";
+    if(owner=="Environment variables"&&t=="environmentvariablevalue")return "Values";
+    if(owner=="Custom APIs"&&t=="customapirequestparameter")return "Request parameters";
+    if(owner=="Custom APIs"&&t=="customapiresponseproperty")return "Response properties";
+    if((owner=="Columns"||owner=="Choices")&&t=="option"&&container=="options")return "Options";
+    if(owner=="Model-driven apps"&&t=="appmodulecomponent")return "App components";
+    return {};
+}
+static void indexChildren(Solution& s,xml_node node,int owner,int depth=0){
+    if(depth>80)return;
+    for(auto c:node.children()){
+        if(c.type()!=pugi::node_element)continue;
+        auto cat=nestedCategory(s.items[size_t(owner)].category,tag(c),tag(node));
+        if(cat.empty()){indexChildren(s,c,owner,depth+1);continue;}
+        auto logical=componentLogical(c),name=label(c);
+        int id=s.add({name.empty()?(logical.empty()?string(c.name()):logical):name,logical,cat,xmlText(c),owner});
+        indexChildren(s,c,id,depth+1);
+    }
+}
+
 void Solution::parseCustomizations(const string& s){
     auto d=parse(s);auto root=d.document_element();
     for(auto outer:child(root,"entities").children()){
@@ -130,30 +166,14 @@ void Solution::parseCustomizations(const string& s){
         pugi::xml_document summary;auto copy=summary.append_copy(entity);
         for(auto c=copy.first_child();c;){auto next=c.next_sibling();auto t=tag(c);if(t=="attributes"||t=="savedqueries"||t=="formxml")copy.remove_child(c);c=next;}
         int parent=add({display,logical,"Tables",xmlText(copy)});
-        auto walk=[&](auto&& self,xml_node n,int depth)->void{
-            if(depth>80)return;
-            for(auto c:n.children()){
-                auto t=tag(c);string cat;
-                if(t=="attribute" && tag(n)=="attributes")cat="Columns";
-                if(t=="savedquery")cat="Views";
-                if(t=="systemform")cat="Forms";
-                if(t=="entityrelationship")cat="Relationships";
-                if(t=="visualization"||t=="savedqueryvisualization")cat="Charts";
-                if(!cat.empty()){
-                    auto ln=first(c,{"logicalname","name","schemaname","physicalname","savedqueryid","formid"});
-                    auto title=label(c);if(title.empty())title=ln;
-                    add({title.empty()?t:title,ln,cat,xmlText(c),parent});continue;
-                }
-                self(self,c,depth+1);
-            }
-        };walk(walk,outer,0);
+        indexChildren(*this,outer,parent);
     }
     for(auto group:root.children()){
         auto g=tag(group);if(g=="entities"||g=="solutionmanifest")continue;
         for(auto n:group.children()){
             if(n.type()!=pugi::node_element)continue;
             auto t=tag(n);auto cat=componentCategory(t);
-            auto logical=first(n,{"uniquename","schemaname","name","logicalname","id","workflowid"});
+            auto logical=componentLogical(n);
             auto display=label(n);if(display.empty())display=logical;
             int file=-1;
             if(archive && t=="workflow"){
@@ -162,10 +182,98 @@ void Solution::parseCustomizations(const string& s){
                 if(file<0&&!path.empty())file=archive->find("Workflows/"+path);
                 if(file>=0&&lower(archive->entries[size_t(file)].path).ends_with(".json"))cat="Cloud flows";
             }
-            add({display.empty()?t:display,logical,cat,xmlText(n),-1,file});
+            int id=add({display.empty()?t:display,logical,cat,xmlText(n),-1,file});
+            indexChildren(*this,n,id);
         }
     }
 }
+
+static string identity(string s){
+    s=lower(std::move(s));
+    auto begin=s.find_first_not_of(" \t\r\n{"),end=s.find_last_not_of(" \t\r\n}");
+    return begin==string::npos?string():s.substr(begin,end-begin+1);
+}
+static string reference(xml_node n,const string& key){
+    auto c=child(n,key);
+    if(c){
+        auto v=first(c,{"id","uniquename","logicalname","schemaname","name"});
+        if(!v.empty())return v;
+    }
+    return value(n,key);
+}
+void Solution::linkOwners(){
+    // Resolve only explicit exported identities. Ambiguous or missing owners remain unassigned.
+    std::unordered_map<string,int> ids;
+    auto remember=[&](const string& category,const string& key,int id){
+        auto k=identity(key);if(k.empty())return;
+        auto [it,added]=ids.emplace(category+"|"+k,id);if(!added&&it->second!=id)it->second=-1;
+    };
+    const std::unordered_map<string,std::vector<string>> ownerKeys={
+        {"Tables",{"name","logicalname","schemaname","entityid"}},
+        {"Plug-ins",{"pluginassemblyid","assemblyid","name"}},
+        {"Plug-in types",{"plugintypeid","typename","name"}},
+        {"Steps",{"sdkmessageprocessingstepid"}},
+        {"Environment variables",{"environmentvariabledefinitionid","schemaname"}},
+        {"Custom APIs",{"customapiid","uniquename"}}
+    };
+    for(size_t i=0;i<items.size();i++){
+        auto& item=items[i];auto keys=ownerKeys.find(item.category);if(keys==ownerKeys.end())continue;
+        remember(item.category,item.logical,int(i));
+        pugi::xml_document d;if(!d.load_string(item.metadata.c_str()))continue;
+        auto n=d.document_element();
+        for(auto& k:keys->second)remember(item.category,reference(n,k),int(i));
+    }
+    auto resolve=[&](const string& cat,const string& key){
+        auto it=ids.find(cat+"|"+identity(key));return it==ids.end()?-1:it->second;
+    };
+    const std::unordered_map<string,std::pair<string,std::vector<string>>> rules={
+        {"Columns",{"Tables",{"entitylogicalname","entityname","entityid"}}},
+        {"Forms",{"Tables",{"objecttypecode","entityname","entitylogicalname"}}},
+        {"Views",{"Tables",{"returnedtypecode","entityname","entitylogicalname"}}},
+        {"Charts",{"Tables",{"primaryentitytypecode","entityname","entitylogicalname"}}},
+        {"Keys",{"Tables",{"entityname","entitylogicalname","entityid"}}},
+        {"Plug-in types",{"Plug-ins",{"pluginassemblyid","assemblyid"}}},
+        {"Steps",{"Plug-in types",{"plugintypeid","eventhandler","eventhandlerid"}}},
+        {"Images",{"Steps",{"sdkmessageprocessingstepid"}}},
+        {"Values",{"Environment variables",{"environmentvariabledefinitionid"}}},
+        {"Request parameters",{"Custom APIs",{"customapiid"}}},
+        {"Response properties",{"Custom APIs",{"customapiid"}}}
+    };
+    for(size_t i=0;i<items.size();i++){
+        auto& item=items[i];
+        auto rule=rules.find(item.category);
+        if(item.category!="Relationships"&&(item.parent>=0||rule==rules.end()))continue;
+        pugi::xml_document d;if(!d.load_string(item.metadata.c_str()))continue;auto n=d.document_element();
+        if(item.category=="Relationships"){
+            for(auto key:{"referencedentityname","referencingentityname","entity1name","entity2name"}){
+                int id=resolve("Tables",reference(n,key));if(id<0)continue;
+                if(item.parent<0)item.parent=id;
+                else if(item.parent!=id&&std::find(item.relatedParents.begin(),item.relatedParents.end(),id)==item.relatedParents.end())item.relatedParents.push_back(id);
+            }
+        }else{
+            for(auto& key:rule->second.second){
+                int id=resolve(rule->second.first,reference(n,key));if(id>=0&&id!=int(i)){item.parent=id;break;}
+            }
+        }
+    }
+}
+bool Solution::inScope(int id,int owner) const{
+    const auto& i=items.at(size_t(id));
+    return i.parent==owner||(owner>=0&&std::find(i.relatedParents.begin(),i.relatedParents.end(),owner)!=i.relatedParents.end());
+}
+bool Solution::hasChildren(int owner) const{
+    for(size_t i=0;i<items.size();i++)if(inScope(int(i),owner))return true;
+    return false;
+}
+std::vector<string> Solution::childCategories(int owner) const{
+    std::vector<string> result;
+    for(size_t i=0;i<items.size();i++)if(inScope(int(i),owner)){
+        const auto& cat=items[i].category;
+        if(std::find(result.begin(),result.end(),cat)==result.end())result.push_back(cat);
+    }
+    return result;
+}
+
 void Solution::indexFiles(){
     for(size_t i=0;i<archive->entries.size();i++){
         const auto& e=archive->entries[i];auto p=normalized(e.path);
@@ -184,6 +292,7 @@ Solution::Solution(const std::filesystem::path& path):archive(std::make_unique<A
         try{auto s=archive->read(i,256ull*1024*1024);if(string(f)=="solution.xml")parseManifest(s);else parseCustomizations(s);}
         catch(const std::exception& e){warnings.push_back(string(f)+": "+e.what());}
     }
+    linkOwners();
     indexFiles();
 }
 string Solution::details(int id){
