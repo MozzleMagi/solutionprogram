@@ -52,6 +52,7 @@ static Diagram action(const string& name,const Json& j,const string& id,const st
     d.height=header+PAD+maxH+(single?0:branchHeader+2*PAD)+PAD;
     d.frames.push_back({{0,0,d.width,d.height},"",id});
     d.cards.front().rect={0,0,d.width,header};
+    d.cards.front().container=true;
     float x=(d.width-total)/2;
     for(size_t i=0;i<children.size();i++){
         auto& c=children[i];float bw=c.width+(single?0:2*PAD);
