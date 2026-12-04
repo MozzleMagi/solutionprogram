@@ -39,19 +39,73 @@ static void setText(HWND h,const string& s){
 }
 static string fold(const string& s){auto w=wide(s);if(!w.empty())CharLowerBuffW(w.data(),DWORD(w.size()));return narrow(w);}
 static void text(Graphics& g,const string& s,RectF rect,float size,Color color,bool bold=false,bool wrap=false){
-    Font font(L"Segoe UI",size,bold?FontStyleBold:FontStyleRegular,UnitPixel);
-    SolidBrush brush(color);StringFormat format;
+    Font face(L"Segoe UI",size,bold?FontStyleBold:FontStyleRegular,UnitPixel);
+    SolidBrush brush(color);StringFormat format(StringFormat::GenericTypographic());
     format.SetTrimming(StringTrimmingEllipsisCharacter);
-    if(!wrap)format.SetFormatFlags(StringFormatFlagsNoWrap);
-    auto w=wide(s);g.DrawString(w.c_str(),int(w.size()),&font,rect,&format,&brush);
+    format.SetFormatFlags(StringFormatFlagsLineLimit|(wrap?0:StringFormatFlagsNoWrap));
+    auto w=wide(s);g.DrawString(w.c_str(),int(w.size()),&face,rect,&format,&brush);
+}
+static void roundedRect(Graphics& g,::Rect r,float radius,Color fill,Color stroke,float width=1){
+    radius=std::min(radius,std::min(r.w,r.h)/2);float q=2*radius;
+    GraphicsPath p;p.AddArc(r.x,r.y,q,q,180,90);p.AddArc(r.x+r.w-q,r.y,q,q,270,90);
+    p.AddArc(r.x+r.w-q,r.y+r.h-q,q,q,0,90);p.AddArc(r.x,r.y+r.h-q,q,q,90,90);p.CloseFigure();
+    SolidBrush brush(fill);g.FillPath(&brush,&p);if(width>0){Pen pen(stroke,width);g.DrawPath(&pen,&p);}
+}
+static string actionType(const Card& c){
+    if(c.type=="OpenApiConnection"||c.type=="OpenApiConnectionWebhook"){
+        auto m=lower(c.metadata);
+        if(m.find("shared_commondataservice")!=string::npos)return "Dataverse";
+        if(m.find("shared_sharepoint")!=string::npos)return "SharePoint";
+        if(m.find("shared_office365")!=string::npos)return "Office 365";
+        return "Connector";
+    }
+    if(c.type=="Foreach")return "Apply to each";
+    if(c.type=="If")return "Condition";
+    if(c.type=="ParseJson")return "Parse JSON";
+    if(c.type=="Workflow")return "Child flow";
+    return c.type;
+}
+static Color actionColor(const Card& c){
+    auto t=actionType(c);
+    if(t=="Dataverse"||t=="SharePoint"||c.type=="Request"||c.type=="Recurrence")return Color(22,122,108);
+    if(c.type=="Terminate")return Color(167,58,69);
+    if(c.expandable)return Color(101,66,158);
+    if(t=="Connector"||t=="Office 365"||c.type=="Http")return Color(43,104,178);
+    return Color(105,76,160);
+}
+static ::Rect headerContent(const Card& c){
+    auto r=c.rect;if(c.expandable&&!c.collapsed&&r.w>310){r.x+=(r.w-310)/2;r.w=310;}return r;
+}
+static bool scopeHeader(const Diagram& d,const Card& c){
+    if(!c.expandable||c.collapsed)return false;
+    for(auto& f:d.frames)if(f.title.empty()&&f.owner==c.id)return true;
+    return false;
+}
+static string edgeLabel(const string& value){
+    if(value.empty())return {};
+    auto j=Json::parse(value,nullptr,false);
+    if(!j.is_array())return value;
+    if(j.size()==1&&j[0]=="Succeeded")return {};
+    string out;
+    for(auto& x:j){if(!x.is_string())continue;auto t=x.get<string>();if(t=="TimedOut")t="Timed out";if(!out.empty())out+=" · ";out+=t;}
+    return out;
 }
 static void render(Graphics& g,const Diagram& d){
-    g.SetSmoothingMode(SmoothingModeAntiAlias);g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-    SolidBrush frameBrush(Color(252,252,254)),white(Color(255,255,255)),purple(accent),soft(Color(235,229,249));
-    Pen border(line,1.f),edgePen(Color(120,131,150),1.5f);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+    const Color white(255,255,255),frameFill(252,251,254),frameBorder(209,202,225),edgeColor(131,141,156);
+    Pen edgePen(edgeColor,1.6f);edgePen.SetLineJoin(LineJoinRound);
     for(auto& f:d.frames){
-        auto r=f.rect;g.FillRectangle(&frameBrush,r.x,r.y,r.w,r.h);g.DrawRectangle(&border,r.x,r.y,r.w,r.h);
-        g.FillRectangle(&soft,r.x,r.y,r.w,30.f);text(g,f.title,RectF(r.x+9,r.y+5,r.w-18,24),13,accent,true);
+        auto r=f.rect;
+        if(f.title.empty()){
+            roundedRect(g,r,9,frameFill,frameBorder,1.4f);
+        }else{
+            roundedRect(g,r,7,white,line,1);
+            Color tint=f.title=="True"?Color(226,244,234):f.title=="False"?Color(252,233,235):Color(239,233,250);
+            Color fg=f.title=="True"?Color(32,112,69):f.title=="False"?Color(154,57,67):accent;
+            roundedRect(g,{r.x+1,r.y+1,r.w-2,31},6,tint,tint,0);
+            text(g,f.title,RectF(r.x+11,r.y+8,r.w-22,23),13,fg,true);
+        }
     }
     for(auto& e:d.edges){
         bool horizontal=std::abs(e.x2-e.x1)>30&&std::abs(e.y2-e.y1)<30;
@@ -60,20 +114,36 @@ static void render(Graphics& g,const Diagram& d){
         else{float m=(e.y1+e.y2)/2;p[0]={e.x1,e.y1};p[1]={e.x1,m};p[2]={e.x2,m};p[3]={e.x2,e.y2};}
         g.DrawLines(&edgePen,p,4);
         float dx=p[3].X-p[2].X,dy=p[3].Y-p[2].Y;float l=std::sqrt(dx*dx+dy*dy);
-        if(l>0.1f){dx/=l;dy/=l;PointF a[3]={{p[3].X,p[3].Y},{p[3].X-dx*8-dy*4,p[3].Y-dy*8+dx*4},{p[3].X-dx*8+dy*4,p[3].Y-dy*8-dx*4}};SolidBrush arrow(Color(120,131,150));g.FillPolygon(&arrow,a,3);}
-        if(!e.label.empty())text(g,e.label,RectF((e.x1+e.x2)/2+5,(e.y1+e.y2)/2-17,210,20),10,muted);
+        if(l>0.1f){dx/=l;dy/=l;PointF a[3]={{p[3].X,p[3].Y},{p[3].X-dx*7-dy*3.5f,p[3].Y-dy*7+dx*3.5f},{p[3].X-dx*7+dy*3.5f,p[3].Y-dy*7-dx*3.5f}};SolidBrush arrow(edgeColor);g.FillPolygon(&arrow,a,3);}
+        auto label=edgeLabel(e.label);
+        if(!label.empty())text(g,label,RectF((e.x1+e.x2)/2+7,(e.y1+e.y2)/2-16,230,24),11,muted);
     }
     for(auto& c:d.cards){
-        auto r=c.rect;SolidBrush shadow(Color(226,228,235));g.FillRectangle(&shadow,r.x+2,r.y+3,r.w,r.h);
-        g.FillRectangle(&white,r.x,r.y,r.w,r.h);g.DrawRectangle(&border,r.x,r.y,r.w,r.h);
-        Color strip=c.expandable?Color(98,65,170):Color(45,114,199);
-        if(c.type=="Request"||c.type=="Recurrence")strip=Color(32,133,119);
-        SolidBrush bar(strip);g.FillRectangle(&bar,r.x,r.y,5.f,r.h);
-        g.FillRectangle(&soft,r.x+12,r.y+12,25.f,25.f);
-        text(g,c.expandable?"{}":"•",RectF(r.x+16,r.y+14,24,25),15,accent,true);
-        text(g,c.name,RectF(r.x+46,r.y+10,r.w-56-(c.expandable?22:0),43),14,ink,true,true);
-        text(g,c.type,RectF(r.x+46,r.y+54,r.w-55,19),12,muted);
-        if(c.expandable)text(g,c.collapsed?"+":"−",RectF(r.x+r.w-25,r.y+7,22,27),20,accent,true);
+        auto r=c.rect,content=headerContent(c);
+        auto color=actionColor(c);
+        bool container=scopeHeader(d,c);
+        if(container){
+            roundedRect(g,{r.x+1,r.y+1,r.w-2,r.h-2},8,Color(240,235,249),Color(240,235,249),0);
+            SolidBrush tint(Color(240,235,249));g.FillRectangle(&tint,r.x+1,r.y+r.h-9,r.w-2,8);
+            Pen divider(frameBorder,1);g.DrawLine(&divider,r.x+1,r.y+r.h,r.x+r.w-1,r.y+r.h);
+        }else{
+            roundedRect(g,{r.x+1,r.y+3,r.w,r.h},8,Color(18,40,32,70),Color(0,0,0,0),0);
+            roundedRect(g,r,8,white,line,1);
+        }
+        roundedRect(g,{content.x+13,content.y+16,35,35},7,color,color,0);
+        string symbol=c.expandable?(c.type=="If"?"?":c.type=="Foreach"||c.type=="Until"?"↻":"{}"):c.type=="Terminate"?"■":c.type=="Request"||c.type=="Recurrence"?"↗":"≡";
+        Font icon(L"Segoe UI Symbol",16,FontStyleRegular,UnitPixel);SolidBrush iconBrush(white);
+        StringFormat center;center.SetAlignment(StringAlignmentCenter);center.SetLineAlignment(StringAlignmentCenter);
+        auto glyph=wide(symbol);g.DrawString(glyph.c_str(),int(glyph.size()),&icon,RectF(content.x+13,content.y+16,35,35),&center,&iconBrush);
+        const float available=content.w-64-(c.expandable?23:0);
+        text(g,c.name,RectF(content.x+59,content.y+10,available,43),15,ink,true,true);
+        text(g,actionType(c),RectF(content.x+59,content.y+56,available,19),12,muted);
+        if(c.expandable){
+            float cx=content.x+content.w-18,cy=content.y+23;
+            Pen mark(color,1.8f);mark.SetStartCap(LineCapRound);mark.SetEndCap(LineCapRound);
+            if(c.collapsed){g.DrawLine(&mark,cx-4,cy,cx+4,cy);g.DrawLine(&mark,cx,cy-4,cx,cy+4);}
+            else {g.DrawLine(&mark,cx-4,cy-2,cx,cy+2);g.DrawLine(&mark,cx,cy+2,cx+4,cy-2);}
+        }
     }
 }
 static string xmlEscape(const string& s){string out;for(char c:s){switch(c){case '&':out+="&amp;";break;case '<':out+="&lt;";break;case '>':out+="&gt;";break;case '"':out+="&quot;";break;default:if((unsigned char)c>=32||c=='\n'||c=='\t')out+=c;}}return out;}
@@ -121,15 +191,16 @@ struct App{
         auto h=CreateWindowExW(ex,cls,title,WS_CHILD|WS_VISIBLE|style,0,0,0,0,window,HMENU(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
         SendMessageW(h,WM_SETFONT,WPARAM(font),TRUE);
         if(button)SetWindowSubclass(h,ui::buttonProc,1,0);
+        else if(lstrcmpiW(cls,L"STATIC")==0)SetWindowSubclass(h,ui::staticProc,1,0);
         return h;
     }
-    HFONT makeFont(int size,int weight,const wchar_t* family=L"Segoe UI"){
+    HFONT makeFont(int size,int weight,const wchar_t* family=L"Segoe UI Variable Text"){
         return CreateFontW(-scale(size),0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,family);
     }
     void applyFonts(){
         auto oldFont=font,oldTitle=titleFont,oldMono=mono,oldSection=sectionFont,oldBrand=brandFont;
-        font=makeFont(14,FW_NORMAL);titleFont=makeFont(23,FW_SEMIBOLD);mono=makeFont(13,FW_NORMAL,L"Consolas");
-        sectionFont=makeFont(14,FW_SEMIBOLD);brandFont=makeFont(19,FW_SEMIBOLD);
+        font=makeFont(15,FW_NORMAL);titleFont=makeFont(24,FW_SEMIBOLD,L"Segoe UI Variable Display");mono=makeFont(14,FW_NORMAL,L"Consolas");
+        sectionFont=makeFont(15,FW_SEMIBOLD);brandFont=makeFont(20,FW_SEMIBOLD,L"Segoe UI Variable Display");
         for(auto h:{open,back,show,expand,collapse,fit,exportBtn,openComponent,nav,grid,tabs,status,localLabel,breadcrumb,filters[0],filters[1],filters[2]})if(h)SendMessageW(h,WM_SETFONT,WPARAM(font),TRUE);
         for(auto h:{navLabel,detailLabel})if(h)SendMessageW(h,WM_SETFONT,WPARAM(sectionFont),TRUE);
         if(heading)SendMessageW(heading,WM_SETFONT,WPARAM(titleFont),TRUE);
@@ -504,13 +575,14 @@ static LRESULT CALLBACK canvasProc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_ERASEBKGND:return 1;
     case WM_PAINT:{
         PAINTSTRUCT ps{};auto dc=BeginPaint(h,&ps);RECT r{};GetClientRect(h,&r);
-        if(r.right>0&&r.bottom>0){Bitmap buffer(r.right,r.bottom,PixelFormat32bppPARGB);Graphics g(&buffer);g.Clear(bg);g.TranslateTransform(a.panX,a.panY);g.ScaleTransform(a.zoom,a.zoom);render(g,a.diagram);Graphics screen(dc);screen.DrawImage(&buffer,0,0);}
+        if(r.right>0&&r.bottom>0){Bitmap buffer(r.right,r.bottom,PixelFormat32bppPARGB);Graphics g(&buffer);g.SetPageUnit(UnitPixel);g.Clear(bg);g.TranslateTransform(a.panX,a.panY);g.ScaleTransform(a.zoom,a.zoom);render(g,a.diagram);Graphics screen(dc);screen.SetPageUnit(UnitPixel);screen.SetInterpolationMode(InterpolationModeNearestNeighbor);screen.SetPixelOffsetMode(PixelOffsetModeHalf);screen.DrawImage(&buffer,Gdiplus::Rect(0,0,r.right,r.bottom),0,0,r.right,r.bottom,UnitPixel);}
         EndPaint(h,&ps);return 0;}
     case WM_LBUTTONDOWN:{
         SetFocus(h);float x=(GET_X_LPARAM(l)-a.panX)/a.zoom,y=(GET_Y_LPARAM(l)-a.panY)/a.zoom;
         for(auto& c:a.diagram.cards){auto r=c.rect;if(x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h){
             setText(a.detailLabel,c.name+"  /  Metadata");setText(a.detail,c.metadata);
-            if(c.expandable&&x>=r.x+r.w-35){auto id=c.id;if(a.folded.contains(id))a.folded.erase(id);else a.folded.insert(id);a.rebuild();}return 0;
+            auto content=headerContent(c);
+            if(c.expandable&&x>=content.x+content.w-37&&x<=content.x+content.w){auto id=c.id;if(a.folded.contains(id))a.folded.erase(id);else a.folded.insert(id);a.rebuild();}return 0;
         }}
         a.dragging=true;a.last={GET_X_LPARAM(l),GET_Y_LPARAM(l)};SetCapture(h);return 0;}
     case WM_MOUSEMOVE:if(a.dragging){POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};a.panX+=float(p.x-a.last.x);a.panY+=float(p.y-a.last.y);a.last=p;InvalidateRect(h,nullptr,FALSE);}return 0;
