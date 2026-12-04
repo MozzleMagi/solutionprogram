@@ -77,7 +77,7 @@ static string xmlEscape(const string& s){string out;for(char c:s){switch(c){case
 static void saveSvg(const std::filesystem::path& path,const Diagram& d){
     std::ofstream o(path,std::ios::binary);if(!o)throw std::runtime_error("Cannot write SVG.");
     o<<"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\""<<d.width<<"\" height=\""<<d.height<<"\" viewBox=\"0 0 "<<d.width<<" "<<d.height<<"\"><rect width=\"100%\" height=\"100%\" fill=\"#f7f8fb\"/><defs><marker id=\"arrow\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"4\" orient=\"auto\"><path d=\"M0 0L8 4L0 8Z\" fill=\"#788396\"/></marker></defs><g font-family=\"Segoe UI, sans-serif\">";
-    auto rect=[&](Rect r,const char* fill){o<<"<rect x=\""<<r.x<<"\" y=\""<<r.y<<"\" width=\""<<r.w<<"\" height=\""<<r.h<<"\" fill=\""<<fill<<"\" stroke=\"#d3d8e2\"/>";};
+    auto rect=[&](::Rect r,const char* fill){o<<"<rect x=\""<<r.x<<"\" y=\""<<r.y<<"\" width=\""<<r.w<<"\" height=\""<<r.h<<"\" fill=\""<<fill<<"\" stroke=\"#d3d8e2\"/>";};
     auto label=[&](float x,float y,const string& s,int size,const char* color){o<<"<text x=\""<<x<<"\" y=\""<<y<<"\" font-size=\""<<size<<"\" fill=\""<<color<<"\">"<<xmlEscape(s)<<"</text>";};
     for(auto& f:d.frames){rect(f.rect,"#fcfcfe");label(f.rect.x+10,f.rect.y+21,f.title,13,"#6241aa");}
     for(auto& e:d.edges){float m=(e.y1+e.y2)/2;o<<"<path d=\"M"<<e.x1<<" "<<e.y1<<" V"<<m<<" H"<<e.x2<<" V"<<e.y2<<"\" fill=\"none\" stroke=\"#788396\" stroke-width=\"1.5\" marker-end=\"url(#arrow)\"/>";if(!e.label.empty())label((e.x1+e.x2)/2+5,m-4,e.label,10,"#646d7d");}
@@ -147,7 +147,7 @@ struct App{
         int fx=mid;for(int i=0;i<3;i++){ShowWindow(filters[i],graphMode?SW_HIDE:SW_SHOW);move(filters[i],fx,top,colWidths[i]-scale(3),scale(29));ListView_SetColumnWidth(grid,i,std::max(scale(50),colWidths[i]-scale(1)));fx+=colWidths[i];}
         ShowWindow(grid,graphMode?SW_HIDE:SW_SHOW);ShowWindow(canvas,graphMode?SW_SHOW:SW_HIDE);
         move(grid,mid,top+scale(34),midW,bottom-top-scale(34));move(canvas,mid,top,midW,bottom-top);
-        EnableWindow(back,graphMode||parent>=0);EnableWindow(show,selected>=0&&!graphMode&&solution&&(solution->items[size_t(selected)].category=="Tables"||solution->items[size_t(selected)].category=="Cloud flows"));
+        EnableWindow(back,graphMode||parent>=0);EnableWindow(show,!graphMode&&solution&&((selected>=0&&(solution->items[size_t(selected)].category=="Tables"||solution->items[size_t(selected)].category=="Cloud flows"))||parent>=0));
     }
     void populateNav(){
         categories.clear();SendMessageW(nav,LB_RESETCONTENT,0,0);
@@ -209,7 +209,7 @@ struct App{
         else if(item.category=="Cloud flows")openGraph();
     }
     void openGraph(){
-        int id=selected>=0?selected:parent;if(id<0||!solution)return;auto& item=solution->items[size_t(id)];
+        int id=parent>=0?parent:selected;if(id<0||!solution)return;auto& item=solution->items[size_t(id)];
         try{
             relationshipMode=item.category=="Tables";if(!relationshipMode)activeFlow=solution->flow(id);else activeFlow=Json();
             folded.clear();graphItem=id;graphMode=true;rebuild();setText(heading,solution->name+"  /  "+item.name);layout();fitGraph();
@@ -236,7 +236,7 @@ struct App{
                 target.replace_extension(L".png");double width=std::ceil(d.width*2),height=std::ceil(d.height*2);
                 if(width<1||height<1||width>32767||height>32767||width*height>100000000)throw std::runtime_error("Diagram exceeds safe PNG bitmap limits. Export SVG for unlimited zoom instead.");
                 Bitmap bitmap(int(width),int(height),PixelFormat32bppPARGB);if(bitmap.GetLastStatus()!=Ok)throw std::runtime_error("Cannot allocate image.");
-                Graphics g(&bitmap);g.Clear(bg);g.ScaleTransform(2,2);render(g,d);
+                {Graphics g(&bitmap);g.Clear(bg);g.ScaleTransform(2,2);render(g,d);}
                 CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
                 if(bitmap.Save(target.c_str(),&png,nullptr)!=Ok)throw std::runtime_error("Could not save PNG.");
             }
