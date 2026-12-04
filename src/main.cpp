@@ -94,7 +94,7 @@ struct LoadResult{std::unique_ptr<Solution> solution;string error;};
 struct App{
     HWND window=nullptr,nav=nullptr,grid=nullptr,detail=nullptr,canvas=nullptr,status=nullptr,heading=nullptr;
     HWND open=nullptr,back=nullptr,show=nullptr,expand=nullptr,collapse=nullptr,exportBtn=nullptr,fit=nullptr;
-    HWND filters[3]{},tabs=nullptr,navLabel=nullptr,detailLabel=nullptr,openComponent=nullptr,brand=nullptr,localLabel=nullptr;
+    HWND filters[3]{},tabs=nullptr,navLabel=nullptr,detailLabel=nullptr,openComponent=nullptr,brand=nullptr,localLabel=nullptr,breadcrumb=nullptr;
     HFONT sectionFont=nullptr,brandFont=nullptr;
     HIMAGELIST rowHeight=nullptr;
     std::vector<string> subtabs;
@@ -130,17 +130,17 @@ struct App{
         auto oldFont=font,oldTitle=titleFont,oldMono=mono,oldSection=sectionFont,oldBrand=brandFont;
         font=makeFont(14,FW_NORMAL);titleFont=makeFont(23,FW_SEMIBOLD);mono=makeFont(13,FW_NORMAL,L"Consolas");
         sectionFont=makeFont(14,FW_SEMIBOLD);brandFont=makeFont(19,FW_SEMIBOLD);
-        for(auto h:{open,back,show,expand,collapse,fit,exportBtn,openComponent,nav,grid,tabs,status,localLabel,filters[0],filters[1],filters[2]})if(h)SendMessageW(h,WM_SETFONT,WPARAM(font),TRUE);
+        for(auto h:{open,back,show,expand,collapse,fit,exportBtn,openComponent,nav,grid,tabs,status,localLabel,breadcrumb,filters[0],filters[1],filters[2]})if(h)SendMessageW(h,WM_SETFONT,WPARAM(font),TRUE);
         for(auto h:{navLabel,detailLabel})if(h)SendMessageW(h,WM_SETFONT,WPARAM(sectionFont),TRUE);
         if(heading)SendMessageW(heading,WM_SETFONT,WPARAM(titleFont),TRUE);
         if(brand)SendMessageW(brand,WM_SETFONT,WPARAM(brandFont),TRUE);
         if(detail)SendMessageW(detail,WM_SETFONT,WPARAM(mono),TRUE);
-        if(nav)SendMessageW(nav,LB_SETITEMHEIGHT,0,scale(31));
+        if(nav)SendMessageW(nav,LB_SETITEMHEIGHT,0,scale(29));
         if(tabs)TabCtrl_SetPadding(tabs,scale(13),scale(8));
         if(grid){
             SendMessageW(ListView_GetHeader(grid),WM_SETFONT,WPARAM(sectionFont),TRUE);
-            auto next=ImageList_Create(1,scale(33),ILC_COLOR32,1,1);
-            if(next){ListView_SetImageList(grid,next,LVSIL_SMALL);if(rowHeight)ImageList_Destroy(rowHeight);rowHeight=next;}
+            auto next=ImageList_Create(1,scale(31),ILC_COLOR32,1,1);
+            if(next){auto bitmap=CreateBitmap(1,scale(31),1,32,nullptr);if(bitmap){ImageList_Add(next,bitmap,nullptr);DeleteObject(bitmap);}ListView_SetImageList(grid,next,LVSIL_SMALL);if(rowHeight)ImageList_Destroy(rowHeight);rowHeight=next;}
         }
         for(auto h:filters)if(h)SendMessageW(h,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(scale(9),scale(7)));
         if(detail)SendMessageW(detail,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(scale(12),scale(10)));
@@ -165,19 +165,20 @@ struct App{
         exportBtn=control(L"BUTTON",L"Export full diagram",BS_PUSHBUTTON,Export);
         brand=control(L"STATIC",L"Solution Program",SS_LEFT|SS_CENTERIMAGE|SS_NOPREFIX);
         localLabel=control(L"STATIC",L"Local  |  Read-only",SS_RIGHT|SS_CENTERIMAGE|SS_NOPREFIX);
+        breadcrumb=control(L"STATIC",L"No solution loaded",SS_LEFT|SS_CENTERIMAGE|SS_ENDELLIPSIS|SS_NOPREFIX);
         heading=control(L"STATIC",L"Overview",SS_LEFT|SS_CENTERIMAGE|SS_ENDELLIPSIS|SS_NOPREFIX);
         navLabel=control(L"STATIC",L"SOLUTION COMPONENTS",SS_LEFT|SS_CENTERIMAGE|SS_NOPREFIX);
         detailLabel=control(L"STATIC",L"Exported metadata",SS_LEFT|SS_CENTERIMAGE|SS_ENDELLIPSIS|SS_NOPREFIX);
-        tabs=control(WC_TABCONTROLW,L"",WS_TABSTOP|TCS_MULTILINE|TCS_BUTTONS|TCS_FLATBUTTONS,Subtabs);
+        tabs=control(WC_TABCONTROLW,L"",WS_TABSTOP|TCS_MULTILINE,Subtabs);
         SetWindowSubclass(tabs,ui::tabProc,1,0);
         nav=control(L"LISTBOX",L"",LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS|WS_VSCROLL|WS_TABSTOP,Nav);
-        grid=control(WC_LISTVIEWW,L"",LVS_REPORT|LVS_OWNERDATA|LVS_SINGLESEL|LVS_SHOWSELALWAYS|WS_TABSTOP,Grid);
+        grid=control(WC_LISTVIEWW,L"",LVS_REPORT|LVS_OWNERDATA|LVS_SINGLESEL|LVS_SHOWSELALWAYS|LVS_SHAREIMAGELISTS|WS_TABSTOP,Grid);
         SetWindowSubclass(grid,ui::gridProc,1,0);
         ListView_SetExtendedListViewStyle(grid,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER);
         const wchar_t* columns[]={L"Display name",L"Logical name / path",L"Component type"};
         for(int i=0;i<3;i++){LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH|LVCF_SUBITEM;c.pszText=const_cast<wchar_t*>(columns[i]);c.cx=scale(160);c.iSubItem=i;ListView_InsertColumn(grid,i,&c);}
         const wchar_t* cues[]={L"Filter display name",L"Filter logical name",L"Filter type"};
-        for(int i=0;i<3;i++){filters[i]=control(L"EDIT",L"",ES_AUTOHSCROLL|WS_TABSTOP|WS_BORDER,FilterName+i);SendMessageW(filters[i],EM_SETCUEBANNER,TRUE,LPARAM(cues[i]));}
+        for(int i=0;i<3;i++){filters[i]=control(L"EDIT",L"",ES_AUTOHSCROLL|WS_TABSTOP,FilterName+i);SendMessageW(filters[i],EM_SETCUEBANNER,TRUE,LPARAM(cues[i]));}
         detail=control(L"EDIT",L"",ES_MULTILINE|ES_READONLY|ES_AUTOVSCROLL|ES_AUTOHSCROLL|WS_HSCROLL|WS_VSCROLL|WS_TABSTOP,Detail);SendMessageW(detail,WM_SETFONT,WPARAM(mono),TRUE);SendMessageW(detail,EM_SETLIMITTEXT,16*1024*1024,0);
         canvas=control(L"SolutionCanvas",L"",WS_CLIPSIBLINGS|WS_TABSTOP,Canvas);
         status=control(L"STATIC",L"Open an exported solution ZIP. All processing stays on this PC.",SS_LEFT|SS_CENTERIMAGE|SS_ENDELLIPSIS|SS_NOPREFIX);
@@ -208,8 +209,9 @@ struct App{
         move(open,w-scale(145),scale(7),scale(125),bar);
         move(navLabel,scale(17),header+scale(13),left-scale(30),scale(26));
         move(nav,scale(7),header+scale(46),left-scale(14),bottom-header-scale(46));
-        move(heading,mid,top,w-mid-m,scale(34));
-        int x=mid,y=top+scale(45);
+        move(breadcrumb,mid,top,w-mid-m,scale(20));
+        move(heading,mid,top+scale(22),w-mid-m,scale(34));
+        int x=mid,y=top+scale(67);
         for(auto [button,width]:std::vector<std::pair<HWND,int>>{{back,68},{openComponent,145},{show,175},{expand,108},{collapse,110},{fit,60},{exportBtn,158}}){
             bool visible=button==back||(graphMode?(button==fit||button==exportBtn||(!relationshipMode&&(button==expand||button==collapse))):(button==openComponent||button==show));
             ShowWindow(button,visible?SW_SHOW:SW_HIDE);
@@ -242,7 +244,7 @@ struct App{
         int fx=mid;
         for(int i=0;i<3;i++){
             ShowWindow(filters[i],graphMode?SW_HIDE:SW_SHOW);
-            move(filters[i],fx,top,std::max(0,colWidths[i]-scale(5)),scale(30));
+            move(filters[i],fx+scale(1),top+scale(2),std::max(0,colWidths[i]-scale(8)),scale(24));
             int cw=std::max(scale(20),colWidths[i]);
             if(ListView_GetColumnWidth(grid,i)!=cw)ListView_SetColumnWidth(grid,i,cw);
             fx+=colWidths[i];
@@ -263,6 +265,9 @@ struct App{
         RECT separator{sidebar.right-1,sidebar.top,sidebar.right,sidebar.bottom};ui::fill(dc,separator,p.border);
         RECT footer{0,r.bottom-scale(32),r.right,r.bottom};ui::fill(dc,footer,p.panel);
         RECT footerLine=footer;footerLine.bottom=footerLine.top+1;ui::fill(dc,footerLine,p.border);
+        if(!graphMode)for(auto h:filters)if(h&&IsWindowVisible(h)){
+            RECT f{};GetWindowRect(h,&f);MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&f),2);InflateRect(&f,scale(1),scale(3));ui::rounded(dc,f,p.paper,p.border,scale(6));
+        }
         if(detailLabel&&detail){
             RECT a{},b{};GetWindowRect(detailLabel,&a);GetWindowRect(detail,&b);
             MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&a),2);MapWindowPoints(nullptr,window,reinterpret_cast<POINT*>(&b),2);
@@ -273,6 +278,7 @@ struct App{
     LRESULT controlColor(HDC dc,HWND h){
         auto& p=ui::palette;COLORREF bg=p.paper,fg=p.text;
         if(h==brand||h==localLabel){bg=p.brand;fg=p.brandText;}
+        else if(h==breadcrumb){fg=p.muted;}
         else if(h==nav||h==navLabel){bg=p.sidebar;fg=h==navLabel?p.muted:p.text;}
         else if(h==detail||h==detailLabel||h==status){bg=p.panel;fg=h==status?p.muted:p.text;}
         SetTextColor(dc,fg);SetBkColor(dc,bg);SetBkMode(dc,OPAQUE);SetDCBrushColor(dc,bg);
@@ -280,7 +286,7 @@ struct App{
     }
     LRESULT drawControl(const DRAWITEMSTRUCT& d){
         if(d.CtlID==Nav){ui::navigation(d);return TRUE;}
-        if(d.CtlType==ODT_BUTTON){ui::button(d,d.CtlID==Open||d.CtlID==Export);return TRUE;}
+        if(d.CtlType==ODT_BUTTON){ui::button(d,d.CtlID==Export,d.CtlID==Open);return TRUE;}
         return FALSE;
     }
     void updateSortHeader(){
@@ -372,7 +378,8 @@ struct App{
             string title=solution->name+"  /  "+category;
             for(auto& l:history)if(l.owner>=0)title+="  /  "+solution->items[size_t(l.owner)].name;
             if(parent>=0)title+="  /  "+solution->items[size_t(parent)].name;
-            setText(heading,title);
+            setText(breadcrumb,title);
+            setText(heading,parent>=0?solution->items[size_t(parent)].name:category);
             string count=std::to_string(rows.size())+" items";
             if(parent>=0&&rows.empty())count+="  |  No matching exported "+lower(subcategory);
             setText(status,count+"  |  "+solution->version+"  |  "+(solution->managed=="1"?"Managed":solution->managed=="0"?"Unmanaged":"Management status not exported"));
@@ -423,7 +430,7 @@ struct App{
         int id=parent>=0&&solution->items[size_t(parent)].category=="Tables"?parent:selected;if(id<0)return;auto& item=solution->items[size_t(id)];
         try{
             relationshipMode=item.category=="Tables";if(!relationshipMode)activeFlow=solution->flow(id);else activeFlow=Json();
-            folded.clear();graphItem=id;graphMode=true;rebuild();setText(heading,solution->name+"  /  "+item.name);layout();fitGraph();
+            folded.clear();graphItem=id;graphMode=true;rebuild();setText(breadcrumb,solution->name+"  /  "+item.category+"  /  "+item.name);setText(heading,item.name);layout();fitGraph();
             setText(detailLabel,item.name+"  /  Metadata");setText(detail,solution->details(id)); 
         }catch(const std::exception& e){graphMode=false;layout();MessageBoxW(window,wide(e.what()).c_str(),L"Diagram unavailable",MB_OK|MB_ICONINFORMATION);}
     }
@@ -528,7 +535,7 @@ static LRESULT CALLBACK mainProc(HWND h,UINT m,WPARAM w,LPARAM l){
         case WM_ERASEBKGND:app->paintBackground(reinterpret_cast<HDC>(w));return 1;
         case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:return app->controlColor(reinterpret_cast<HDC>(w),reinterpret_cast<HWND>(l));
         case WM_DRAWITEM:return app->drawControl(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
-        case WM_MEASUREITEM:{auto* item=reinterpret_cast<MEASUREITEMSTRUCT*>(l);if(item->CtlID==Nav){item->itemHeight=app->scale(31);return TRUE;}break;}
+        case WM_MEASUREITEM:{auto* item=reinterpret_cast<MEASUREITEMSTRUCT*>(l);if(item->CtlID==Nav){item->itemHeight=app->scale(29);return TRUE;}break;}
         case WM_SETTINGCHANGE:case WM_SYSCOLORCHANGE:app->refreshColors();break;
         case Loaded:app->loaded(reinterpret_cast<LoadResult*>(l));return 0;
         case WM_DROPFILES:{auto d=reinterpret_cast<HDROP>(w);UINT n=DragQueryFileW(d,0,nullptr,0);wstring s(size_t(n)+1,L'\0');DragQueryFileW(d,0,s.data(),n+1);s.resize(n);DragFinish(d);if(n)app->start(s);return 0;}
