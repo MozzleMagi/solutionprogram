@@ -2,6 +2,8 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shellapi.h>
+#include <objidl.h>
+#include <propidl.h>
 #include <gdiplus.h>
 #include <windowsx.h>
 #include <algorithm>
