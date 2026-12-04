@@ -74,12 +74,7 @@ static Color actionColor(const Card& c){
     return Color(105,76,160);
 }
 static ::Rect headerContent(const Card& c){
-    auto r=c.rect;if(c.expandable&&!c.collapsed&&r.w>310){r.x+=(r.w-310)/2;r.w=310;}return r;
-}
-static bool scopeHeader(const Diagram& d,const Card& c){
-    if(!c.expandable||c.collapsed)return false;
-    for(auto& f:d.frames)if(f.title.empty()&&f.owner==c.id)return true;
-    return false;
+    auto r=c.rect;if(c.container&&r.w>310){r.x+=(r.w-310)/2;r.w=310;}return r;
 }
 static string edgeLabel(const string& value){
     if(value.empty())return {};
@@ -121,7 +116,7 @@ static void render(Graphics& g,const Diagram& d){
     for(auto& c:d.cards){
         auto r=c.rect,content=headerContent(c);
         auto color=actionColor(c);
-        bool container=scopeHeader(d,c);
+        bool container=c.container;
         if(container){
             roundedRect(g,{r.x+1,r.y+1,r.w-2,r.h-2},8,Color(240,235,249),Color(240,235,249),0);
             SolidBrush tint(Color(240,235,249));g.FillRectangle(&tint,r.x+1,r.y+r.h-9,r.w-2,8);
@@ -149,15 +144,50 @@ static void render(Graphics& g,const Diagram& d){
 static string xmlEscape(const string& s){string out;for(char c:s){switch(c){case '&':out+="&amp;";break;case '<':out+="&lt;";break;case '>':out+="&gt;";break;case '"':out+="&quot;";break;default:if((unsigned char)c>=32||c=='\n'||c=='\t')out+=c;}}return out;}
 static void saveSvg(const std::filesystem::path& path,const Diagram& d){
     std::ofstream o(path,std::ios::binary);if(!o)throw std::runtime_error("Cannot write SVG.");
-    o<<"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\""<<d.width<<"\" height=\""<<d.height<<"\" viewBox=\"0 0 "<<d.width<<" "<<d.height<<"\"><rect width=\"100%\" height=\"100%\" fill=\"#f7f8fb\"/><defs><marker id=\"arrow\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"4\" orient=\"auto\"><path d=\"M0 0L8 4L0 8Z\" fill=\"#788396\"/></marker></defs><g font-family=\"Segoe UI, sans-serif\">";
-    auto rect=[&](::Rect r,const char* fill){o<<"<rect x=\""<<r.x<<"\" y=\""<<r.y<<"\" width=\""<<r.w<<"\" height=\""<<r.h<<"\" fill=\""<<fill<<"\" stroke=\"#d3d8e2\"/>";};
-    auto label=[&](float x,float y,const string& s,int size,const char* color){o<<"<text x=\""<<x<<"\" y=\""<<y<<"\" font-size=\""<<size<<"\" fill=\""<<color<<"\">"<<xmlEscape(s)<<"</text>";};
-    for(auto& f:d.frames){rect(f.rect,"#fcfcfe");label(f.rect.x+10,f.rect.y+21,f.title,13,"#6241aa");}
-    for(auto& e:d.edges){float m=(e.y1+e.y2)/2;o<<"<path d=\"M"<<e.x1<<" "<<e.y1<<" V"<<m<<" H"<<e.x2<<" V"<<e.y2<<"\" fill=\"none\" stroke=\"#788396\" stroke-width=\"1.5\" marker-end=\"url(#arrow)\"/>";if(!e.label.empty())label((e.x1+e.x2)/2+5,m-4,e.label,10,"#646d7d");}
-    for(auto& c:d.cards){auto r=c.rect;rect(r,"white");o<<"<rect x=\""<<r.x<<"\" y=\""<<r.y<<"\" width=\"5\" height=\""<<r.h<<"\" fill=\"#6241aa\"/>";
-        // SVG titles expose the exact action name even if the visible label is shortened.
-        o<<"<svg x=\""<<r.x+12<<"\" y=\""<<r.y+10<<"\" width=\""<<r.w-24<<"\" height=\"44\" overflow=\"hidden\"><title>"<<xmlEscape(c.name)<<"</title>";
-        label(0,17,c.name,14,"#232834");o<<"</svg>";label(r.x+12,r.y+65,c.type,12,"#646d7d");}
+    o<<"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\""<<d.width<<"\" height=\""<<d.height<<"\" viewBox=\"0 0 "<<d.width<<" "<<d.height<<"\"><rect width=\"100%\" height=\"100%\" fill=\"#f7f8fb\"/><defs><marker id=\"arrow\" markerWidth=\"8\" markerHeight=\"8\" refX=\"7\" refY=\"4\" orient=\"auto\"><path d=\"M0 0L8 4L0 8Z\" fill=\"#838d9c\"/></marker></defs><g font-family=\"Segoe UI, sans-serif\">";
+    auto rect=[&](::Rect r,const char* fill,const char* stroke,float radius=8){o<<"<rect x=\""<<r.x<<"\" y=\""<<r.y<<"\" width=\""<<r.w<<"\" height=\""<<r.h<<"\" rx=\""<<radius<<"\" fill=\""<<fill<<"\" stroke=\""<<stroke<<"\"/>";};
+    auto label=[&](float x,float y,const string& s,int size,const char* color,bool bold=false){o<<"<text x=\""<<x<<"\" y=\""<<y<<"\" font-size=\""<<size<<"\" font-weight=\""<<(bold?600:400)<<"\" fill=\""<<color<<"\">"<<xmlEscape(s)<<"</text>";};
+    for(auto& f:d.frames){
+        auto r=f.rect;
+        rect(r,f.title.empty()?"#fcfbfe":"#ffffff",f.title.empty()?"#d1cae1":"#d3d8e2");
+        if(!f.title.empty()){
+            rect({r.x+1,r.y+1,r.w-2,31},f.title=="True"?"#e2f4ea":f.title=="False"?"#fce9eb":"#efe9fa","none",6);
+            label(r.x+11,r.y+21,f.title,13,f.title=="True"?"#207045":f.title=="False"?"#9a3943":"#6241aa",true);
+        }
+    }
+    for(auto& e:d.edges){
+        bool horizontal=std::abs(e.x2-e.x1)>30&&std::abs(e.y2-e.y1)<30;
+        o<<"<path d=\"M"<<e.x1<<" "<<e.y1;
+        if(horizontal){float x=(e.x1+e.x2)/2;o<<" H"<<x<<" V"<<e.y2<<" H"<<e.x2;}
+        else{float y=(e.y1+e.y2)/2;o<<" V"<<y<<" H"<<e.x2<<" V"<<e.y2;}
+        o<<"\" fill=\"none\" stroke=\"#838d9c\" stroke-width=\"1.6\" stroke-linejoin=\"round\" marker-end=\"url(#arrow)\"/>";
+        auto name=edgeLabel(e.label);if(!name.empty())label((e.x1+e.x2)/2+7,(e.y1+e.y2)/2-4,name,11,"#646d7d");
+    }
+    for(auto& c:d.cards){
+        auto r=c.rect,head=headerContent(c);
+        rect(r,c.container?"#f0ebf9":"#ffffff",c.container?"#d1cae1":"#d3d8e2");
+        if(c.container)rect({r.x+1,r.y+r.h-10,r.w-2,9},"#f0ebf9","none",0);
+        auto color=actionColor(c);
+        char hex[8]{};snprintf(hex,sizeof(hex),"#%02x%02x%02x",unsigned(color.GetR()),unsigned(color.GetG()),unsigned(color.GetB()));
+        rect({head.x+13,head.y+16,35,35},hex,"none",7);
+        string symbol=c.expandable?(c.type=="If"?"?":c.type=="Foreach"||c.type=="Until"?"↻":"{}"):c.type=="Terminate"?"■":c.type=="Request"||c.type=="Recurrence"?"↗":"≡";
+        o<<"<text x=\""<<head.x+30.5f<<"\" y=\""<<head.y+39<<"\" text-anchor=\"middle\" font-size=\"16\" fill=\"white\">"<<xmlEscape(symbol)<<"</text>";
+        float available=head.w-64-(c.expandable?23:0);
+        o<<"<svg x=\""<<head.x+59<<"\" y=\""<<head.y+10<<"\" width=\""<<available<<"\" height=\"44\" overflow=\"hidden\"><title>"<<xmlEscape(c.name)<<"</title>";
+        // Preserve the full action name in the title; split the visible text at
+        // a word boundary rather than slicing a UTF-8 byte sequence.
+        auto name=wide(c.name);size_t limit=std::max<size_t>(1,size_t(available/7.4f));
+        size_t pos=0;
+        for(int row=0;row<2&&pos<name.size();row++){
+            size_t end=std::min(pos+limit,name.size());
+            if(end<name.size()){auto gap=name.rfind(L' ',end);if(gap!=wstring::npos&&gap>pos)end=gap;}
+            auto line=name.substr(pos,end-pos);pos=end;while(pos<name.size()&&name[pos]==L' ')pos++;
+            if(row==1&&pos<name.size())line+=L"…";
+            label(0,float(15+row*19),narrow(line),15,"#232834",true);
+        }
+        o<<"</svg>";
+        label(head.x+59,head.y+69,actionType(c),12,"#646d7d");
+    }
     o<<"</g></svg>";if(!o)throw std::runtime_error("SVG write failed.");
 }
 struct LoadResult{std::unique_ptr<Solution> solution;string error;};
