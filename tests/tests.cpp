@@ -41,8 +41,20 @@ int main(){
             int assembly=find("Plug-ins","Demo assembly"),type=find("Plug-in types","Demo type"),step=find("Steps","Demo step"),image=find("Images","Demo image");
             check(s.inScope(type,assembly)&&s.inScope(step,type)&&s.inScope(image,step),"nested plug-in ownership");
             check(!s.inScope(image,assembly)&&!s.inScope(step,-1),"nested scopes are direct");
-            auto j=s.flow(id);auto d=renderFlow(j);check(d.cards.size()==6,"all branches");check(d.frames.size()==2,"condition branches");check(d.edges.size()>=4,"runAfter");
+            auto j=s.flow(id);auto d=renderFlow(j);check(d.cards.size()==6,"all branches");check(d.frames.size()==3,"condition container and two branches");check(d.edges.size()>=4,"runAfter");
             auto folded=renderFlow(j,{"flow/Condition"});check(folded.cards.size()==4,"collapse");
+            auto scopes=Json::parse(R"({"actions":{"Try":{"type":"Scope","actions":{"Step1":{"type":"Compose"},"Nested":{"type":"Scope","runAfter":{"Step1":["Succeeded"]},"actions":{"Inner":{"type":"Compose"}}}}},"Catch":{"type":"Scope","runAfter":{"Try":["Failed","TimedOut"]},"actions":{"Terminate":{"type":"Terminate"}}}}})");
+            auto sd=renderFlow(scopes);
+            auto card=[&](const char* name)->const Card&{for(auto& c:sd.cards)if(c.name==name)return c;throw std::runtime_error(name);};
+            auto frame=[&](const char* owner)->const Frame&{for(auto& f:sd.frames)if(f.owner==owner&&f.title.empty())return f;throw std::runtime_error(owner);};
+            auto inside=[](Rect a,Rect b){return a.x>=b.x&&a.y>=b.y&&a.x+a.w<=b.x+b.w&&a.y+a.h<=b.y+b.h;};
+            auto tr=frame("flow/Try").rect, cr=frame("flow/Catch").rect;
+            check(inside(card("Try").rect,tr)&&inside(card("Step1").rect,tr)&&inside(card("Inner").rect,tr),"Try owns header and nested actions");
+            check(inside(card("Catch").rect,cr)&&inside(card("Terminate").rect,cr),"Catch owns header and actions");
+            check(!inside(card("Terminate").rect,tr)&&tr.y+tr.h<cr.y,"separate scope boundaries");
+            bool dependency=false;for(auto& e:sd.edges)if(e.y1==tr.y+tr.h&&e.y2==cr.y&&e.label.find("Failed")!=std::string::npos)dependency=true;
+            check(dependency,"runAfter connects outer scope boundaries");
+            auto collapsedScope=renderFlow(scopes,{"flow/Try"});check(collapsedScope.cards.size()==3&&collapsedScope.frames.size()==1,"collapse hides all nested actions");
             auto cycle=Json::parse(R"({"actions":{"A":{"runAfter":{"B":["Succeeded"]}},"B":{"runAfter":{"A":["Succeeded"]}}}})");
             check(!renderFlow(cycle).warnings.empty(),"cycle warning");
         }
