@@ -2,7 +2,7 @@
 #include "model.h"
 #include <set>
 struct Rect { float x,y,w,h; };
-struct Card { Rect rect; std::string id,name,type,metadata; bool expandable=false,collapsed=false; };
+struct Card { Rect rect; std::string id,name,type,metadata; bool expandable=false,collapsed=false,container=false; };
 // An empty title denotes the outer container of an expanded action.
 struct Frame { Rect rect; std::string title; std::string owner; };
 struct Edge { float x1,y1,x2,y2; std::string label; };
