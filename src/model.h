@@ -12,6 +12,7 @@ struct Entry { std::string path; uint64_t size; unsigned index; };
 struct Item {
     std::string name, logical, category, metadata;
     int parent = -1, file = -1;
+    std::vector<int> relatedParents; // Explicit additional owners, e.g. both ends of a relationship.
 };
 class Archive {
     mz_zip_archive zip{};
@@ -36,6 +37,10 @@ struct Solution {
     void parseCustomizations(const std::string& xml);
     void parseManifest(const std::string& xml);
     void indexFiles();
+    void linkOwners();
+    bool inScope(int id, int owner) const;
+    bool hasChildren(int owner) const;
+    std::vector<std::string> childCategories(int owner) const;
 };
 std::string lower(std::string s);
 std::string prettyJson(const Json& j);
