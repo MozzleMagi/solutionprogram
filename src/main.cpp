@@ -146,13 +146,13 @@ struct App{
         populateNav();populateTabs();layout();
     }
     static bool nestedOnly(const string& c){
-        static const std::set<string> names={"Columns","Relationships","Views","Forms","Charts","Keys","Plug-in types","Steps","Images","Values","Request parameters","Response properties","Options","App components"};
+        static const std::set<string> names={"Columns","Relationships","Views","Forms","Charts","Keys","Plug-in types","Steps","Images","Values","Request parameters","Response properties","Options","App components","Business rules","Privileges","Field permissions"};
         return names.contains(c);
     }
     bool canOpen(int id)const{
         if(!solution||id<0||id==parent)return false;
         const auto& c=solution->items[size_t(id)].category;
-        return c=="Cloud flows"||c=="Tables"||c=="Plug-ins"||c=="Plug-in types"||c=="Steps"||c=="Environment variables"||c=="Custom APIs"||c=="Choices"||c=="Model-driven apps"||solution->hasChildren(id);
+        return c=="Cloud flows"||c=="Tables"||c=="Plug-ins"||c=="Plug-in types"||c=="Steps"||c=="Environment variables"||c=="Custom APIs"||c=="Choices"||c=="Model-driven apps"||c=="Security roles"||c=="Security profiles"||solution->hasChildren(id);
     }
     void layout(){
         RECT r{};GetClientRect(window,&r);int w=r.right,h=r.bottom,m=scale(12),bar=scale(32),left=scale(195),right=std::clamp(w/3,scale(220),scale(450));
@@ -208,7 +208,7 @@ struct App{
         if(!solution||parent<0)return;
         subtabs.push_back("Overview");
         const auto& c=solution->items[size_t(parent)].category;
-        if(c=="Tables")subtabs.insert(subtabs.end(),{"Columns","Relationships","Views","Forms","Charts","Keys"});
+        if(c=="Tables")subtabs.insert(subtabs.end(),{"Columns","Relationships","Views","Forms","Charts","Keys","Business rules"});
         else if(c=="Plug-ins")subtabs.insert(subtabs.end(),{"Plug-in types","Steps"});
         else if(c=="Plug-in types")subtabs.push_back("Steps");
         else if(c=="Steps")subtabs.push_back("Images");
@@ -216,6 +216,8 @@ struct App{
         else if(c=="Custom APIs")subtabs.insert(subtabs.end(),{"Request parameters","Response properties"});
         else if(c=="Choices")subtabs.push_back("Options");
         else if(c=="Model-driven apps")subtabs.push_back("App components");
+        else if(c=="Security roles")subtabs.push_back("Privileges");
+        else if(c=="Security profiles")subtabs.push_back("Field permissions");
         for(auto& k:solution->childCategories(parent))if(std::find(subtabs.begin(),subtabs.end(),k)==subtabs.end())subtabs.push_back(k);
         std::unordered_map<string,int> counts;
         for(size_t i=0;i<solution->items.size();i++)if(solution->inScope(int(i),parent))counts[solution->items[i].category]++;
