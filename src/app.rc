@@ -1,2 +1,5 @@
 #include <windows.h>
 1 RT_MANIFEST "app.manifest"
+#ifdef SOLUTION_HAS_ICON
+101 ICON "assets/solution.ico"
+#endif
