@@ -46,16 +46,16 @@ inline void rounded(HDC dc,RECT r,COLORREF background,COLORREF stroke,int radius
     int save=SaveDC(dc);SelectObject(dc,GetStockObject(DC_BRUSH));SelectObject(dc,GetStockObject(DC_PEN));
     SetDCBrushColor(dc,background);SetDCPenColor(dc,stroke);RoundRect(dc,r.left,r.top,r.right,r.bottom,radius,radius);RestoreDC(dc,save);
 }
-inline void button(const DRAWITEMSTRUCT& d,bool primary){
+inline void button(const DRAWITEMSTRUCT& d,bool primary,bool onBrand=false){
     auto h=d.hwndItem;auto dc=d.hDC;auto r=d.rcItem;
     bool disabled=(d.itemState&ODS_DISABLED)!=0,pressed=(d.itemState&ODS_SELECTED)!=0;
     POINT p{};GetCursorPos(&p);ScreenToClient(h,&p);bool hot=PtInRect(&r,p)!=FALSE;
-    fill(dc,r,palette.paper);
-    auto background=disabled?palette.panel:primary?palette.accent:pressed?palette.selected:hot?palette.hover:palette.paper;
-    auto stroke=disabled?palette.border:primary?palette.accent:hot?palette.accent:palette.border;
-    if(primary&&pressed&&!disabled)background=palette.brand;
+    fill(dc,r,onBrand?palette.brand:palette.paper);
+    auto background=disabled?palette.panel:onBrand?(pressed||hot?palette.selected:palette.paper):primary?palette.accent:pressed?palette.selected:hot?palette.hover:palette.paper;
+    auto stroke=disabled?palette.border:onBrand?background:primary?palette.accent:hot?palette.accent:palette.border;
+    if(primary&&pressed&&!disabled&&!onBrand)background=palette.brand;
     rounded(dc,r,background,stroke,px(h,7));
-    auto foreground=disabled?palette.disabled:primary?palette.brandText:palette.text;
+    auto foreground=disabled?palette.disabled:onBrand?palette.text:primary?palette.brandText:palette.text;
     label(dc,inset(r,px(h,7),0),caption(h),foreground,font(h),DT_CENTER);
     if(d.itemState&ODS_FOCUS){auto focus=inset(r,px(h,3),px(h,3));DrawFocusRect(dc,&focus);}
 }
