@@ -114,7 +114,7 @@ static string componentCategory(const string& t){
         {"environmentvariablevalue","Values"},{"customcontrol","Controls"},
         {"dashboard","Dashboards"},{"systemform","Forms"},{"savedquery","Views"},
         {"report","Reports"},{"fieldsecurityprofile","Security profiles"},{"customapi","Custom APIs"},
-        {"customapirequestparameter","Request parameters"},{"customapiresponseproperty","Response properties"},{"option","Options"},{"attribute","Columns"},{"savedqueryvisualization","Charts"},{"visualization","Charts"},{"appmodulecomponent","App components"}};
+        {"customapirequestparameter","Request parameters"},{"customapiresponseproperty","Response properties"},{"option","Options"},{"attribute","Columns"},{"entitykey","Keys"},{"savedqueryvisualization","Charts"},{"visualization","Charts"},{"appmodulecomponent","App components"},{"roleprivilege","Privileges"},{"fieldpermission","Field permissions"}};
     auto i=cats.find(t);return i==cats.end()?"Other components":i->second;
 }
 
@@ -139,6 +139,8 @@ static string nestedCategory(const string& owner,const string& t,const string& c
     if(owner=="Custom APIs"&&t=="customapiresponseproperty")return "Response properties";
     if((owner=="Columns"||owner=="Choices")&&t=="option"&&container=="options")return "Options";
     if(owner=="Model-driven apps"&&t=="appmodulecomponent")return "App components";
+    if(owner=="Security roles"&&t=="roleprivilege")return "Privileges";
+    if(owner=="Security profiles"&&t=="fieldpermission")return "Field permissions";
     return {};
 }
 static void indexChildren(Solution& s,xml_node node,int owner,int depth=0){
@@ -176,6 +178,7 @@ void Solution::parseCustomizations(const string& s){
             auto logical=componentLogical(n);
             auto display=label(n);if(display.empty())display=logical;
             int file=-1;
+            if(t=="workflow"&&value(n,"category")=="2")cat="Business rules";
             if(archive && t=="workflow"){
                 auto path=first(n,{"jsonfilename","xamlfilename"});
                 if(!path.empty())file=archive->find(path);
@@ -232,6 +235,7 @@ void Solution::linkOwners(){
         {"Views",{"Tables",{"returnedtypecode","entityname","entitylogicalname"}}},
         {"Charts",{"Tables",{"primaryentitytypecode","entityname","entitylogicalname"}}},
         {"Keys",{"Tables",{"entityname","entitylogicalname","entityid"}}},
+        {"Business rules",{"Tables",{"primaryentity","primaryentityname"}}},
         {"Plug-in types",{"Plug-ins",{"pluginassemblyid","assemblyid"}}},
         {"Steps",{"Plug-in types",{"plugintypeid","eventhandler","eventhandlerid"}}},
         {"Images",{"Steps",{"sdkmessageprocessingstepid"}}},
