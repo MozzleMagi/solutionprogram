@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <commctrl.h>
+#include <gdiplus.h>
 #include <string>
 #include <vector>
 #include <algorithm>
@@ -33,6 +34,26 @@ inline void outline(HDC dc,RECT r,COLORREF c){
     SetDCBrushColor(dc,c);FrameRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
 }
 inline void label(HDC dc,RECT r,const std::wstring& s,COLORREF c,HFONT font,UINT align=DT_LEFT){
+    if(s.empty()||r.right<=r.left||r.bottom<=r.top)return;
+    // Explicit grayscale antialiasing works on both screen DCs and buffered
+    // native controls, even when system font smoothing is disabled.
+    if(font&&!palette.highContrast){
+        using namespace Gdiplus;
+        Graphics g(dc);
+        Font face(dc,font);
+        if(g.GetLastStatus()==Ok&&face.GetLastStatus()==Ok){
+            g.SetPageUnit(UnitPixel);g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+            StringFormat fmt(StringFormat::GenericTypographic());
+            fmt.SetFormatFlags(StringFormatFlagsNoWrap|StringFormatFlagsLineLimit);
+            fmt.SetTrimming(StringTrimmingEllipsisCharacter);
+            fmt.SetAlignment(align==DT_CENTER?StringAlignmentCenter:align==DT_RIGHT?StringAlignmentFar:StringAlignmentNear);
+            fmt.SetLineAlignment(StringAlignmentCenter);
+            SolidBrush brush(Color(GetRValue(c),GetGValue(c),GetBValue(c)));
+            RectF box(float(r.left),float(r.top),float(r.right-r.left),float(r.bottom-r.top));
+            g.SetClip(box,CombineModeIntersect);
+            if(g.DrawString(s.c_str(),int(s.size()),&face,box,&fmt,&brush)==Ok)return;
+        }
+    }
     int save=SaveDC(dc);if(font)SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,c);
     DrawTextW(dc,s.c_str(),int(s.size()),&r,align|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);RestoreDC(dc,save);
 }
@@ -41,6 +62,20 @@ inline std::wstring caption(HWND h){
     GetWindowTextW(h,s.data(),n+1);s.resize(size_t(n));return s;
 }
 inline HFONT font(HWND h){return reinterpret_cast<HFONT>(SendMessageW(h,WM_GETFONT,0,0));}
+inline LRESULT CALLBACK staticProc(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR){
+    if(m==WM_PAINT||m==WM_PRINTCLIENT){
+        PAINTSTRUCT p{};HDC dc=m==WM_PAINT?BeginPaint(h,&p):reinterpret_cast<HDC>(w);
+        RECT r{};GetClientRect(h,&r);
+        SendMessageW(GetParent(h),WM_CTLCOLORSTATIC,reinterpret_cast<WPARAM>(dc),reinterpret_cast<LPARAM>(h));
+        auto bg=GetBkColor(dc),fg=GetTextColor(dc);fill(dc,r,bg);
+        auto style=GetWindowLongPtrW(h,GWL_STYLE)&SS_TYPEMASK;
+        label(dc,r,caption(h),fg,font(h),style==SS_RIGHT?DT_RIGHT:style==SS_CENTER?DT_CENTER:DT_LEFT);
+        if(m==WM_PAINT)EndPaint(h,&p);
+        return 0;
+    }
+    if(m==WM_NCDESTROY)RemoveWindowSubclass(h,staticProc,id);
+    return DefSubclassProc(h,m,w,l);
+}
 inline RECT inset(RECT r,int x,int y){InflateRect(&r,-x,-y);return r;}
 inline void rounded(HDC dc,RECT r,COLORREF background,COLORREF stroke,int radius){
     int save=SaveDC(dc);SelectObject(dc,GetStockObject(DC_BRUSH));SelectObject(dc,GetStockObject(DC_PEN));
