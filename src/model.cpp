@@ -178,7 +178,7 @@ void Solution::indexFiles(){
     }
 }
 Solution::Solution(const std::filesystem::path& path):archive(std::make_unique<Archive>(path)){
-    name=path.filename().string();
+    auto u8=path.filename().u8string();name.assign(u8.begin(),u8.end());
     for(auto f:{"solution.xml","customizations.xml"}){
         auto i=archive->find(f);if(i<0){warnings.push_back(string(f)+" is not present.");continue;}
         try{auto s=archive->read(i,256ull*1024*1024);if(string(f)=="solution.xml")parseManifest(s);else parseCustomizations(s);}
