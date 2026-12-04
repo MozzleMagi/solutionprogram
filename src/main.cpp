@@ -655,7 +655,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     {
         App a;app=&a;
         WNDCLASSW c{};c.hInstance=instance;c.lpfnWndProc=canvasProc;c.lpszClassName=L"SolutionCanvas";c.hCursor=LoadCursorW(nullptr,IDC_ARROW);RegisterClassW(&c);
-        WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=mainProc;wc.lpszClassName=L"SolutionProgram";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);wc.hbrBackground=HBRUSH(COLOR_WINDOW+1);RegisterClassW(&wc);
+        WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.hInstance=instance;wc.lpfnWndProc=mainProc;wc.lpszClassName=L"SolutionProgram";wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+        wc.hIcon=static_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(101),IMAGE_ICON,GetSystemMetrics(SM_CXICON),GetSystemMetrics(SM_CYICON),LR_SHARED));
+        wc.hIconSm=static_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(101),IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED));
+        if(!wc.hIcon)wc.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+        if(!wc.hIconSm)wc.hIconSm=wc.hIcon;
+        wc.hbrBackground=HBRUSH(COLOR_WINDOW+1);RegisterClassExW(&wc);
         auto h=CreateWindowExW(0,wc.lpszClassName,L"Solution Program | Local Power Platform explorer",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,1400,880,nullptr,nullptr,instance,nullptr);
         if(!h)exitCode=1;
         else{
