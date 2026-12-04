@@ -1,6 +1,8 @@
 #include "model.h"
 #include "diagram.h"
 #include <iostream>
+#include <cstring>
+#include <cstdio>
 #include <filesystem>
 #include <stdexcept>
 void check(bool b,const char* m){if(!b)throw std::runtime_error(m);}
